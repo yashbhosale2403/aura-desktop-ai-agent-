@@ -1,0 +1,734 @@
+"""
+Unit & Integration Tests for Agentic System Actions, Offline LLM Intelligence,
+STT Homophone Correction, and Cloud Tool Calling.
+"""
+
+import pytest
+from unittest.mock import patch
+from pathlib import Path
+from ai.system_actions import SystemActionDispatcher, action_dispatcher
+from ai.local_engine import LocalAIEngine, local_engine
+from ai.prompt_config import build_live_config
+
+
+def test_offline_llm_general_knowledge_and_conversation():
+    """Verify real built-in offline LLM answers general knowledge & social prompts (no canned debug text)."""
+    r_pm = local_engine.generate_response("Who is Prime Minister of India?")
+    assert "modi" in r_pm.lower(), f"Expected real factual answer, got: {r_pm}"
+    assert "i heard you say" not in r_pm.lower()
+
+    r_sci = local_engine.generate_response("What is photosynthesis?")
+    assert any(k in r_sci.lower() for k in ("plant", "light", "energy", "chlorophyll")), f"Got: {r_sci}"
+
+    r_meet = local_engine.generate_response("Nice to meet you.")
+    assert any(k in r_meet.lower() for k in ("meet", "pleasure", "nice")), f"Got: {r_meet}"
+    assert "offline engine received" not in r_meet.lower()
+
+
+def test_local_engine_llm_eviction():
+    """Verify both Whisper and LLM evict cleanly to 0 MB overhead when switching to Cloud mode."""
+    engine = LocalAIEngine()
+    assert not engine.is_loaded()
+    assert engine.load_model()
+    assert engine.load_llm()
+    assert engine.is_loaded()
+    engine.unload_model()
+    assert not engine.is_loaded()
+    assert engine._llm_model is None
+    assert engine._whisper_model is None
+
+
+def test_time_and_date_queries():
+    """Verify time and date queries return real values."""
+    time_resp = local_engine.generate_response("what is time right now")
+    assert "current time is" in time_resp.lower()
+
+    date_resp = local_engine.generate_response("what is today's date")
+    assert "today is" in date_resp.lower()
+
+
+@patch("os.startfile")
+def test_open_folders_including_stt_homophones(mock_startfile):
+    """Verify open folder actions including STT slips like 'Open downward folder.'."""
+    success, reply = action_dispatcher.open_folder("downloads")
+    assert success is True
+    assert "Downloads folder" in reply
+    assert mock_startfile.called
+
+    mock_startfile.reset_mock()
+    reply_slip = action_dispatcher.parse_and_execute("Open downward folder.")
+    assert reply_slip is not None
+    assert "Downloads folder" in reply_slip
+    assert mock_startfile.called
+
+
+@patch("os.startfile")
+def test_search_and_open_file_in_temp_downloads(mock_startfile, tmp_path):
+    """Verify searching and opening a matching PDF file."""
+    downloads_dir = tmp_path / "Downloads"
+    downloads_dir.mkdir()
+    sample_pdf = downloads_dir / "Semester_Result_2026.pdf"
+    sample_pdf.write_bytes(b"%PDF-1.4 test")
+
+    with patch.object(Path, "home", return_value=tmp_path):
+        ok, msg = action_dispatcher.search_and_open_file("open result pdf from file")
+        assert ok is True
+        assert "Semester_Result_2026.pdf" in msg
+        mock_startfile.assert_called_once_with(str(sample_pdf))
+
+
+@patch("subprocess.Popen")
+@patch("webbrowser.open")
+def test_open_applications(mock_web, mock_popen):
+    """Verify opening Edge, Chrome, Notepad, Calculator."""
+    s1, r1 = action_dispatcher.open_application("edge")
+    assert s1 is True
+    assert "Microsoft Edge" in r1
+
+    s2, r2 = action_dispatcher.open_application("notepad")
+    assert s2 is True
+    assert "Notepad" in r2
+
+    s3, r3 = action_dispatcher.open_application("calculator")
+    assert s3 is True
+    assert "Calculator" in r3
+
+
+@patch("webbrowser.open")
+def test_open_youtube_and_search(mock_web):
+    """Verify opening YouTube and executing searches."""
+    s1, r1 = action_dispatcher.open_url_or_search("open youtube", site="youtube")
+    assert s1 is True
+    assert "Opening YouTube" in r1
+    mock_web.assert_called_with("https://www.youtube.com")
+
+    s2, r2 = action_dispatcher.open_url_or_search("search youtube for python tutorial", site="youtube")
+    assert s2 is True
+    assert "python tutorial" in r2
+    assert "youtube.com/results" in mock_web.call_args[0][0]
+
+
+def test_agentic_parser_and_cloud_tools():
+    """Verify Cloud Live config includes desktop tool declarations and execute_tool_call works."""
+    cfg = build_live_config()
+    assert cfg.tools and len(cfg.tools) == 1
+    names = [fn.name for fn in cfg.tools[0].function_declarations]
+    for expected in (
+        "open_folder",
+        "search_and_open_file",
+        "open_application",
+        "open_url_or_search",
+        "get_system_info",
+        "read_clipboard",
+        "capture_screen_for_vision",
+    ):
+        assert expected in names
+
+    with patch("os.startfile"):
+        res = action_dispatcher.execute_tool_call("open_folder", {"folder_name": "downloads"})
+        assert res["success"] is True
+        assert "Downloads folder" in res["message"]
+
+    res_time = action_dispatcher.execute_tool_call("get_system_info", {"metric": "time"})
+    assert res_time["success"] is True
+    assert "current time is" in res_time["message"].lower()
+
+
+def test_piper_neural_tts_and_clipboard_and_screen_vision():
+    """Verify Piper ONNX 24kHz TTS, clipboard tool, screen capture JPEG, and Num / label polish."""
+    engine = LocalAIEngine()
+    assert engine.load_tts(), "Piper neural TTS should load cleanly."
+    pcm = engine.synthesize("Hello from Piper neural voice.", target_sample_rate=24000)
+    assert isinstance(pcm, bytes) and len(pcm) > 10000
+    engine.unload_model()
+    assert not engine.is_loaded()
+    assert engine._piper_voice is None
+
+    # Clipboard tool
+    with patch.object(SystemActionDispatcher, "get_clipboard_text_raw", return_value="ModuleNotFoundError: No module named foo"):
+        clip_res = action_dispatcher.execute_tool_call("read_clipboard", {})
+        assert clip_res["success"] is True
+        assert "ModuleNotFoundError" in clip_res["clipboard_text"]
+
+    # Screen vision capture tool
+    from PIL import Image
+    fake_img = Image.new("RGB", (640, 480), color=(30, 30, 40))
+    with patch("PIL.ImageGrab.grab", return_value=fake_img):
+        vis_res = action_dispatcher.execute_tool_call("capture_screen_for_vision", {"focus": "full"})
+        assert vis_res["success"] is True
+        assert isinstance(vis_res.get("_image_bytes"), bytes) and len(vis_res["_image_bytes"]) > 1000
+
+    # Key label polish (0x6F -> Num /)
+    from keyboard.key_detector import get_key_name
+    assert get_key_name(0x6F) == "Num /"
+    assert get_key_name(0x6A) == "Num *"
+
+
+def test_voice_and_cloud_timers():
+    """Verify voice/text timer parsing, Cloud set_timer tool declaration, and handler invocation."""
+    cfg = build_live_config()
+    names = [fn.name for fn in cfg.tools[0].function_declarations]
+    assert "set_timer" in names
+
+    scheduled = []
+    action_dispatcher.set_timer_handler(lambda secs, lbl: scheduled.append((secs, lbl)))
+    try:
+        r1 = action_dispatcher.parse_and_execute("Set a 5 minute timer")
+        assert r1 is not None and "5 minute" in r1.lower()
+        assert len(scheduled) == 1
+        assert scheduled[0][0] == 300.0
+
+        r2 = action_dispatcher.parse_and_execute("Remind me in 10 seconds to check build")
+        assert r2 is not None and "10 second" in r2.lower()
+        assert scheduled[1][0] == 10.0
+        assert "check build" in scheduled[1][1].lower()
+
+        res_tool = action_dispatcher.execute_tool_call("set_timer", {"duration_seconds": 45, "label": "Tea break"})
+        assert res_tool["success"] is True
+        assert scheduled[2] == (45.0, "Tea break")
+    finally:
+        action_dispatcher._timer_handler = None
+
+
+def test_offline_winrt_screen_ocr_and_read_screen():
+    """Verify 100% offline Windows.Media.Ocr.OcrEngine extracts text from a captured window frame."""
+    from PIL import Image, ImageDraw
+    import io
+
+    img = Image.new("RGB", (900, 220), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.text((40, 80), "ModuleNotFoundError: No module named torch", fill=(0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    fake_jpeg = buf.getvalue()
+
+    with patch.object(SystemActionDispatcher, "capture_screen_context", return_value=(True, "TerminalWindow", fake_jpeg)):
+        ok, win_title, extracted = action_dispatcher.ocr_screen_text(focus="active")
+        assert ok is True
+        assert win_title == "TerminalWindow"
+        assert "modulenotfounderror" in extracted.lower() or "torch" in extracted.lower(), f"Got OCR text: {extracted}"
+
+        direct = action_dispatcher.parse_and_execute("read my screen")
+        assert direct is not None and "TerminalWindow" in direct
+
+        # Verify analytical query like "Read my screen and tell me..." injects OCR & system grounding rule
+        engine = LocalAIEngine()
+        q = "Read my screen and tell me what error is shown."
+        assert engine._is_screen_query(q) is True
+        msgs = engine._prepare_llm_messages(q)
+        sys_msg = msgs[0]["content"]
+        usr_msg = msgs[-1]["content"]
+        assert "LIVE SCREEN OCR TEXT" in sys_msg
+        assert "NEVER claim" in sys_msg
+        assert "[Active Window: 'TerminalWindow']" in usr_msg
+        assert "No module named torch" in usr_msg or "torch" in usr_msg.lower()
+
+
+def test_capture_skips_aura_foreground_window():
+    """Verify _find_target_window skips AURA, toolwindows, and overlay 'Status' windows to find Edge."""
+    import ctypes
+    titles = {
+        101: "AURA - Voice Intelligence",
+        102: "Status",
+        103: "(33) FLYING A PLANE IS NOT THAT EASY! - Microsoft Edge",
+    }
+    nxt_map = {101: 102, 102: 103, 103: 0}
+    ex_styles = {101: 0, 102: 0x00000080, 103: 0}
+
+    class FakeUser32:
+        def GetForegroundWindow(self): return 101
+        def GetTopWindow(self, _): return 101
+        def GetWindow(self, h, _): return nxt_map.get(h, 0)
+        def IsWindowVisible(self, h): return True
+        def IsIconic(self, h): return False
+        def GetWindowLongW(self, h, _): return ex_styles.get(h, 0)
+        def GetWindowThreadProcessId(self, h, ref): return 1
+        def GetWindowTextLengthW(self, h): return len(titles.get(h, ""))
+        def GetWindowTextW(self, h, buf, n):
+            t = titles.get(h, "")
+            buf.value = t
+            return len(t)
+        def GetWindowRect(self, h, ref):
+            obj = ctypes.cast(ref, ctypes.POINTER(ctypes.wintypes.RECT)).contents
+            obj.left, obj.top, obj.right, obj.bottom = 0, 0, 1280, 800
+            return 1
+
+    with patch.object(ctypes, "windll", create=True) as mock_windll:
+        mock_windll.user32 = FakeUser32()
+        mock_windll.dwmapi = None
+        hwnd, title, bbox = SystemActionDispatcher._find_target_window(focus="active")
+        assert hwnd == 103
+        assert "Edge" in title
+        assert bbox == (0, 0, 1280, 800)
+
+
+def test_ocr_falls_back_to_full_screen_when_active_blank():
+    """Verify ocr_screen_text falls back to ImageGrab/full screen if PrintWindow returns blank text."""
+    from PIL import Image, ImageDraw
+    import io
+
+    blank_img = Image.new("RGB", (600, 300), color=(0, 0, 0))
+    b_blank = io.BytesIO()
+    blank_img.save(b_blank, format="PNG")
+
+    rich_img = Image.new("RGB", (900, 240), color=(255, 255, 255))
+    draw = ImageDraw.Draw(rich_img)
+    draw.text((40, 80), "FLYING A PLANE 3,738,504 views", fill=(0, 0, 0))
+    b_rich = io.BytesIO()
+    rich_img.save(b_rich, format="PNG")
+
+    def fake_capture(focus="active", max_width=1920, quality=95, image_format="PNG", use_printwindow=True):
+        if focus == "full":
+            return True, "Desktop Screen", b_rich.getvalue()
+        return True, "Status", b_blank.getvalue()
+
+    with patch.object(SystemActionDispatcher, "capture_screen_context", side_effect=fake_capture):
+        ok, win_title, extracted = action_dispatcher.ocr_screen_text()
+        assert ok is True
+        assert win_title == "Desktop Screen"
+        assert "flying" in extracted.lower() or "3,738,504" in extracted.lower() or "views" in extracted.lower(), f"Got: {extracted}"
+
+
+def test_silent_text_query_and_live_streaming(qapp):
+    """Verify live LLM text streaming, silent text query execution (0 TTS audio), and MainWindow text bar."""
+    from unittest.mock import MagicMock
+    from controllers.push_to_talk import PushToTalkController
+    from settings.settings_manager import settings_manager
+    from ui.main_window import MainWindow
+
+    streamed_updates = []
+    engine = LocalAIEngine()
+    user_txt, ans_txt, pcm = engine.process_text_query(
+        "What is 15 percent of 200?",
+        speak=False,
+        on_text_token=lambda p: streamed_updates.append(p),
+    )
+    assert ans_txt == "15 percent of 200 is 30."
+    assert pcm == b""
+    assert streamed_updates and streamed_updates[-1] == "15 percent of 200 is 30."
+
+    # Verify controller submit_text_query in silent local mode skips audio_player playback
+    orig_mode = settings_manager.get("ai.engine_mode", "cloud")
+    settings_manager.set("ai.engine_mode", "local")
+    try:
+        mock_mic = MagicMock()
+        mock_audio = MagicMock()
+        mock_session = MagicMock()
+        mock_session.is_ready.return_value = False
+        mock_chime = MagicMock()
+        seen_q, seen_a = [], []
+
+        ctrl = PushToTalkController(
+            microphone=mock_mic,
+            audio_player=mock_audio,
+            session_manager=mock_session,
+            on_state_changed=lambda s, m: None,
+            chime_player=mock_chime,
+            on_question_transcribed=lambda t: seen_q.append(t),
+            on_answer_transcribed=lambda t: seen_a.append(t),
+            on_answer_streaming=lambda t: None,
+        )
+        ctrl.submit_text_query("What is 10 plus 20?", speak=False)
+
+        # Wait briefly for worker thread to finish
+        import time
+        deadline = time.time() + 5.0
+        while not seen_a and time.time() < deadline:
+            qapp.processEvents()
+            time.sleep(0.05)
+
+        assert seen_q == ["What is 10 plus 20?"]
+        assert seen_a and "30" in seen_a[0]
+        assert not mock_audio.play_chunk.called
+
+        # Verify MainWindow text bar & live streaming display
+        win = MainWindow(ctrl)
+        try:
+            emitted = []
+            win.text_query_submitted.connect(lambda txt, spk: emitted.append((txt, spk)))
+            assert win.btn_text_voice_toggle.isChecked() is False  # defaults to Silent
+            win.text_input.setText("What is 2 plus 2?")
+            win._on_text_query_submit()
+            assert emitted == [("What is 2 plus 2?", False)]
+            assert win.text_input.text() == ""
+
+            win.stream_answer_text("The answer is ")
+            assert "The answer is" in win.a_text_lbl.text()
+            win.set_answer_text("The answer is 4.")
+            assert "The answer is 4." in win._raw_answer_text
+        finally:
+            win.close()
+    finally:
+        settings_manager.set("ai.engine_mode", orig_mode)
+
+
+def test_chrome_routing_selection_power_and_lite_fallback(tmp_path):
+    """Verify #1 Chrome app routing, #2.2 selection capture/injection, #2.6 system_control, and #2.7 Lite/voice options."""
+    from settings.settings_manager import settings_manager
+    from ai.local_engine import LOCAL_PIPER_VOICES, get_local_piper_voice_info, LITE_LLM_REPO, LITE_LLM_FILENAME
+
+    # 1. Chrome routing MUST launch Chrome instead of searching Google for "can you"
+    with patch("subprocess.Popen") as mock_popen, patch("webbrowser.open") as mock_web:
+        reply = action_dispatcher.parse_and_execute("Can you open Google Chrome?")
+        assert reply is not None
+        assert "Google Chrome" in reply
+        assert mock_popen.called
+        assert not mock_web.called
+
+    # 2.2 Highlighted Selection capture & LLM prompt injection
+    with patch.object(SystemActionDispatcher, "capture_selected_text", return_value="ZeroDivisionError: division by zero"):
+        eng = LocalAIEngine()
+        msgs = eng._prepare_llm_messages("Explain my selection")
+        assert "ZeroDivisionError" in msgs[-1]["content"]
+        tool_sel = action_dispatcher.execute_tool_call("read_selection", {})
+        assert tool_sel["success"] is True
+        assert "ZeroDivisionError" in tool_sel["selected_text"]
+
+    # 2.6 Power, Screenshot, Lock, Minimize, Dark/Light & Cloud declarations
+    cfg = build_live_config()
+    tool_names = [fn.name for fn in cfg.tools[0].function_declarations]
+    assert "read_selection" in tool_names
+    assert "system_control" in tool_names
+
+    fake_png = b"\x89PNG\r\n\x1a\nfake"
+    with patch.object(Path, "home", return_value=tmp_path), \
+         patch.object(SystemActionDispatcher, "capture_screen_context", return_value=(True, "Desktop", fake_png)):
+        r_shot = action_dispatcher.parse_and_execute("take a screenshot")
+        assert r_shot is not None and "Saved screenshot" in r_shot
+        r_cap = action_dispatcher.parse_and_execute("screen capture")
+        assert r_cap is not None and "Saved screenshot" in r_cap
+        saved_files = list((tmp_path / "Pictures" / "Screenshots").glob("AURA_Screenshot_*.png"))
+        assert len(saved_files) >= 1
+
+    with patch.object(SystemActionDispatcher, "system_control", return_value=(True, "Locking your PC.")) as mock_ctrl:
+        r_lock = action_dispatcher.parse_and_execute("lock my computer")
+        assert r_lock == "Locking your PC."
+        mock_ctrl.assert_called_with("lock")
+
+    with patch.object(SystemActionDispatcher, "system_control", return_value=(True, "Switched Windows to dark mode.")) as mock_ctrl:
+        r_dark = action_dispatcher.parse_and_execute("switch to dark mode")
+        assert r_dark == "Switched Windows to dark mode."
+        mock_ctrl.assert_called_with("dark_mode")
+
+    # 2.7 Lite 0.5B fallback & selectable Piper voices
+    assert "en_US-ryan-medium" in LOCAL_PIPER_VOICES
+    assert get_local_piper_voice_info("en_US-ryan-medium")["id"] == "en_US-ryan-medium"
+
+    orig_size = settings_manager.get("ai.local_llm_size", "auto")
+    try:
+        settings_manager.set("ai.local_llm_size", "auto", auto_save=False)
+        eng2 = LocalAIEngine()
+        called_repos = []
+
+        def fake_try_load(repo, fn, threads, label):
+            called_repos.append((repo, fn, label))
+            if repo != LITE_LLM_REPO:
+                raise RuntimeError("Out of commit memory")
+            eng2._llm_model = object()
+            eng2._loaded_llm_tier = label
+            return True
+
+        with patch.object(LocalAIEngine, "_get_available_commit_mb", return_value=2048.0), \
+             patch.object(eng2, "_try_load_gguf", side_effect=fake_try_load):
+            assert eng2.load_llm() is True
+            assert called_repos[0][2] == "1.5B"
+            assert called_repos[1] == (LITE_LLM_REPO, LITE_LLM_FILENAME, "0.5B-Lite")
+            assert eng2._loaded_llm_tier == "0.5B-Lite"
+    finally:
+        settings_manager.set("ai.local_llm_size", orig_size, auto_save=False)
+
+
+def test_offline_gpu_tool_calling_vision_and_eviction(monkeypatch):
+    """Verify Vulkan GPU selection, 10-tool OpenAI schemas, offline dynamic tool execution, Pixel Vision, and full eviction."""
+    import os
+    from unittest.mock import MagicMock
+    import ai.local_engine as local_mod
+
+    # 1. Discrete Vulkan GPU preference helper (before llama_cpp loads)
+    monkeypatch.delenv("GGML_VK_VISIBLE_DEVICES", raising=False)
+    fake_llama_mod = MagicMock()
+    fake_llama_mod.llama_supports_gpu_offload.return_value = True
+    with patch.object(local_mod, "detect_vulkan_devices", return_value=[(0, 1, "AMD Radeon iGPU"), (1, 2, "NVIDIA RTX 5050")]), \
+         patch.dict("sys.modules", {"llama_cpp": fake_llama_mod}):
+        layers, gpu_label = local_mod._configure_vulkan_gpu()
+        assert layers == -1
+        assert "RTX 5050" in gpu_label
+        assert os.environ.get("GGML_VK_VISIBLE_DEVICES") == "1"
+
+    # 2. 10-tool OpenAI schemas export
+    schemas = action_dispatcher.get_openai_tool_schemas()
+    schema_names = {entry["function"]["name"] for entry in schemas if entry.get("type") == "function"}
+    expected_tools = {
+        "open_folder",
+        "search_and_open_file",
+        "open_application",
+        "open_url_or_search",
+        "get_system_info",
+        "read_clipboard",
+        "read_selection",
+        "capture_screen_for_vision",
+        "set_timer",
+        "system_control",
+        "read_document",
+        "copy_to_clipboard",
+    }
+    assert expected_tools == schema_names
+    web_schemas = action_dispatcher.get_openai_tool_schemas(include_web=True)
+    assert any(s["function"]["name"] == "web_search" for s in web_schemas)
+
+    # 3. _extract_tool_calls supports both OpenAI structured calls and Qwen XML blocks
+    xml_msg = {"content": 'Okay\n<tool_call>\n{"name": "open_folder", "arguments": {"folder": "downloads"}}\n</tool_call>'}
+    calls, clean_txt = LocalAIEngine._extract_tool_calls(xml_msg)
+    assert calls == [("open_folder", {"folder": "downloads"}, "xml_call_0")]
+    assert clean_txt == "Okay"
+
+    struct_msg = {
+        "content": "",
+        "tool_calls": [{"id": "c1", "function": {"name": "get_system_info", "arguments": '{"metric": "battery"}'}}],
+    }
+    calls2, _ = LocalAIEngine._extract_tool_calls(struct_msg)
+    assert calls2 == [("get_system_info", {"metric": "battery"}, "c1")]
+
+    # 4. Dynamic offline tool call loop inside _generate_llm_response
+    class FakeToolLLM:
+        def __init__(self):
+            self.calls = []
+
+        def create_chat_completion(self, messages, **kwargs):
+            self.calls.append((messages, kwargs))
+            if len(self.calls) == 1:
+                assert "tools" in kwargs and len(kwargs["tools"]) >= 12
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": '<tool_call>\n{"name": "system_control", "arguments": {"action": "brightness_set", "value": "60"}}\n</tool_call>'
+                        }
+                    }]
+                }
+            return {"choices": [{"message": {"content": "Screen brightness is now set to 60 percent."}}]}
+
+        def close(self):
+            self.closed = True
+
+    eng = LocalAIEngine()
+    fake_llm = FakeToolLLM()
+    eng._llm_model = fake_llm
+    eng._loaded_llm_tier = "1.5B"
+    eng._is_loaded = True
+
+    with patch.object(action_dispatcher, "execute_tool_call", return_value={"success": True, "message": "Brightness 60%"}) as mock_exec:
+        out = eng._generate_llm_response("Could you set my screen brightness to 60?")
+        assert out == "Screen brightness is now set to 60 percent."
+        mock_exec.assert_called_once_with("system_control", {"action": "brightness_set", "value": "60"})
+
+    # 5. Offline Pixel Vision passes base64 image_url + OCR to _vision_model and unloads cleanly
+    class FakeVisionLLM:
+        def __init__(self):
+            self.messages_seen = None
+            self.closed = False
+
+        def create_chat_completion(self, messages, **kwargs):
+            self.messages_seen = messages
+            return {"choices": [{"message": {"content": "It shows a yellow cargo area in a flight game."}}]}
+
+        def close(self):
+            self.closed = True
+
+    fake_vis = FakeVisionLLM()
+    eng._vision_model = fake_vis
+    eng._vision_handler = object()
+
+    vis_ctx = (True, "YouTube", b"\xff\xd8\xff\xe0fakejpeg")
+    with patch.object(action_dispatcher, "capture_screen_context", return_value=vis_ctx), \
+         patch.object(action_dispatcher, "_run_winrt_ocr_bytes", return_value="FLYING A PLANE"):
+        vis_reply = eng._generate_llm_response("See my screen and tell me what game is showing.")
+        assert "flight game" in vis_reply.lower()
+        assert fake_vis.messages_seen is not None
+        user_content = fake_vis.messages_seen[-1]["content"]
+        assert isinstance(user_content, list)
+        assert user_content[0]["type"] == "image_url"
+        assert user_content[0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+    eng.unload_model()
+    assert eng.is_loaded() is False
+    assert eng._llm_model is None
+    assert eng._vision_model is None
+    assert eng._vision_handler is None
+    assert fake_vis.closed is True
+
+
+def test_phase1_phase2_phase3_optimizations(tmp_path):
+    """Verify live date/time grounding, adaptive token budget, VAD STT, 45s Vision cache, multi-step tools, read_document, clipboard write, FTS5 memory, and Settings presets."""
+    import zipfile
+    import numpy as np
+    from unittest.mock import MagicMock
+    from history.memory_store import MemoryStore
+    from settings.settings_manager import settings_manager
+    import ai.local_engine as local_mod
+
+    # 1. Live Date/Time + Active App Grounding + Adaptive max_tokens
+    eng = LocalAIEngine()
+    with patch.object(action_dispatcher, "get_active_window_title", return_value="Visual Studio Code"):
+        msgs = eng._prepare_llm_messages("Explain why this error occurs")
+    sys_msg = msgs[0]["content"]
+    assert "Current Local Date/Time:" in sys_msg
+    assert "Visual Studio Code" in sys_msg
+    assert eng._compute_token_budget("open downloads") == 88
+    assert eng._compute_token_budget("Explain why my script failed") == 260
+
+    # 2. Silero VAD filter + Dynamic Active Window STT conditioning
+    class FakeWhisper:
+        def __init__(self):
+            self.kwargs = None
+
+        def transcribe(self, audio, **kwargs):
+            self.kwargs = kwargs
+            seg = MagicMock()
+            seg.text = "hello world"
+            return [seg], None
+
+    fw = FakeWhisper()
+    eng._whisper_model = fw
+    pcm = (np.ones(4000, dtype=np.int16) * 500).tobytes()
+    with patch.object(action_dispatcher, "get_active_window_title", return_value="PowerShell"):
+        out_stt = eng.transcribe(pcm)
+    assert out_stt == "hello world"
+    assert fw.kwargs.get("vad_filter") is True
+    assert "PowerShell" in fw.kwargs.get("initial_prompt", "")
+
+    # 3. 45s Vision Frame TTL cache on follow-up questions
+    class FakeVisionFollowup:
+        def __init__(self):
+            self.calls = 0
+
+        def create_chat_completion(self, messages, **kwargs):
+            self.calls += 1
+            return {"choices": [{"message": {"content": f"Answer #{self.calls}"}}]}
+
+    eng._vision_model = FakeVisionFollowup()
+    vis_ctx = (True, "Browser", b"\xff\xd8\xff\xe0fakejpeg")
+    with patch.object(action_dispatcher, "capture_screen_context", return_value=vis_ctx) as mock_cap, \
+         patch.object(action_dispatcher, "_run_winrt_ocr_bytes", return_value="Dashboard"):
+        a1 = eng._answer_screen_with_vision("See my screen right now")
+        a2 = eng._answer_screen_with_vision("What else is on the bottom right?")
+        assert a1 == "Answer #1"
+        assert a2 == "Answer #2"
+        assert mock_cap.call_count == 1  # Second turn reused 45s cached frame cleanly
+
+    # 4. Multi-step (chained) tool loop preserving tool_calls + native assistant turn
+    class FakeChainedToolLLM:
+        def __init__(self):
+            self.round = 0
+
+        def create_chat_completion(self, messages, **kwargs):
+            self.round += 1
+            if self.round == 1:
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": "",
+                            "tool_calls": [{"id": "t1", "function": {"name": "read_document", "arguments": '{"query_or_path": "notes.txt"}'}}],
+                        }
+                    }]
+                }
+            if self.round == 2:
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": "",
+                            "tool_calls": [{"id": "t2", "function": {"name": "copy_to_clipboard", "arguments": '{"text": "Summary copied"}'}}],
+                        }
+                    }]
+                }
+            return {"choices": [{"message": {"content": "I read notes.txt and copied the summary to your clipboard."}}]}
+
+    eng._llm_model = FakeChainedToolLLM()
+    eng._vision_model = None
+    eng._loaded_llm_tier = "4B-Balanced"
+    eng._is_loaded = True
+    exec_seq = []
+
+    def fake_exec(name, args):
+        exec_seq.append((name, args))
+        if name == "read_document":
+            return {"success": True, "document_text": "Meeting at 3 PM."}
+        return {"success": True, "message": "Copied to clipboard."}
+
+    with patch.object(action_dispatcher, "execute_tool_call", side_effect=fake_exec):
+        chain_reply = eng._generate_llm_response("Read my notes.txt and copy a summary to clipboard")
+    assert "copied" in chain_reply.lower()
+    assert exec_seq == [
+        ("read_document", {"query_or_path": "notes.txt"}),
+        ("copy_to_clipboard", {"text": "Summary copied"}),
+    ]
+
+    # 5. Single-Slot GPU Swap closes idle Vision model before loading heavy 4B tier
+    fake_vis_handle = MagicMock()
+    eng._vision_model = fake_vis_handle
+    fake_llama_cls = MagicMock(return_value=MagicMock())
+    fake_llama_mod = MagicMock(Llama=fake_llama_cls, llama_supports_gpu_offload=lambda: False)
+    fake_hf_mod = MagicMock(hf_hub_download=lambda **kw: str(tmp_path / "model.gguf"))
+    with patch.dict("sys.modules", {"llama_cpp": fake_llama_mod, "huggingface_hub": fake_hf_mod}):
+        assert eng._try_load_gguf("repo", "file.gguf", 4, "4B-Balanced") is True
+    fake_vis_handle.close.assert_called_once()
+    assert eng._vision_model is None
+
+    # 6. read_document (.txt + .docx) & copy_to_clipboard
+    txt_file = tmp_path / "alpha_report.txt"
+    txt_file.write_text("Project AURA status is green.", encoding="utf-8")
+    ok_txt, content_txt = action_dispatcher.read_document(str(txt_file))
+    assert ok_txt is True and "Project AURA status is green" in content_txt
+
+    docx_file = tmp_path / "sample.docx"
+    with zipfile.ZipFile(str(docx_file), "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hello from DOCX paragraph.</w:t></w:r></w:p></w:body></w:document>",
+        )
+    ok_docx, content_docx = action_dispatcher.read_document(str(docx_file))
+    assert ok_docx is True and "Hello from DOCX paragraph." in content_docx
+
+    with patch.object(SystemActionDispatcher, "set_clipboard_text_raw", return_value=True) as mock_set_cb:
+        ok_cp, msg_cp = action_dispatcher.copy_to_clipboard("Test clipboard copy")
+        assert ok_cp is True and "Copied to your clipboard" in msg_cp
+        mock_set_cb.assert_called_once_with("Test clipboard copy")
+
+    # 7. Persistent SQLite FTS5 MemoryStore (index, fact priority recall, clear)
+    mem = MemoryStore(db_path=tmp_path / "aura_memory_test.db")
+    assert mem.index_turn("What editor do I use for Python?", "You use Neovim with LSP.") is True
+    assert mem.save_fact("Preferred terminal theme is Dark Violet.") is True
+    hits = mem.recall("editor Python")
+    assert len(hits) >= 1 and "Neovim" in hits[0]["answer"]
+    assert mem.count() == 2
+    mem.clear()
+    assert mem.count() == 0
+
+    # 8. Catalog tiers & Settings UI presets/dropdowns
+    assert "small.en" in local_mod.LOCAL_WHISPER_MODELS
+    assert isinstance(local_mod.get_cached_llm_summary().get("cached"), dict)
+    from PySide6.QtWidgets import QApplication
+    from ui.settings_window import SettingsDialog
+    from keyboard.shortcut_manager import ShortcutManager
+    app = QApplication.instance() or QApplication([])
+    cred_mock = MagicMock()
+    cred_mock.get_api_key.return_value = None
+    cred_mock.is_api_key_configured.return_value = False
+    win = SettingsDialog(
+        shortcut_manager=ShortcutManager(),
+        microphone=MagicMock(),
+        audio_player=MagicMock(),
+        credential_manager=cred_mock,
+    )
+    try:
+        llm_tiers = [win.combo_local_llm.itemData(i) for i in range(win.combo_local_llm.count())]
+        assert {"auto", "balanced", "pro", "vision", "vision_pro", "standard", "lite"}.issubset(set(llm_tiers))
+        wh_tiers = [win.combo_local_whisper.itemData(i) for i in range(win.combo_local_whisper.count())]
+        assert {"base.en", "small.en", "distil-small.en", "distil-medium.en"} == set(wh_tiers)
+        assert hasattr(win, "chk_offline_web")
+    finally:
+        win.close()
+
+
+
+

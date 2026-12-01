@@ -1,0 +1,722 @@
+"""
+Central Application Coordinator for AURA.
+Initializes and coordinates Qt UI, Audio engine, Gemini Live WebSocket,
+Keyboard Hook, Windows Tray, and Lifecycle recovery.
+"""
+
+import sys
+import logging
+from typing import Optional
+from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QObject, Signal, Slot, Qt
+
+from app.single_instance import SingleInstanceGuard
+from app.lifecycle import WindowsStartupManager, PowerNotificationListener
+from security.credential_manager import CredentialManager
+from settings.settings_manager import settings_manager
+from audio.microphone import MicrophoneManager
+from audio.audio_player import AudioPlayer
+from audio.chime_player import ChimePlayer
+from ai.response_controller import ResponseController
+from ai.session_manager import GeminiSessionManager
+from keyboard.shortcut_manager import ShortcutManager
+from keyboard.keyboard_recovery import KeyboardRecoveryWatchdog
+from controllers.push_to_talk import PushToTalkController, AssistantState
+from history.history_manager import history_manager
+from ui.main_window import MainWindow
+from ui.settings_window import SettingsDialog
+from ui.history_dialog import HistoryDialog
+from ui.tray_manager import TrayManager
+from ui.tray_quick_panel import TrayQuickPanel
+from ui.status_indicator import FloatingStatusIndicator
+
+logger = logging.getLogger("AURA.Application")
+
+
+class PTTApplication(QObject):
+    """Main application lifecycle and event coordinator."""
+
+    # Thread-safe Qt signals for cross-thread event dispatching
+    state_signal = Signal(str, str)
+    mic_level_signal = Signal(float, bool)
+    question_signal = Signal(str)
+    answer_signal = Signal(str)
+    answer_stream_signal = Signal(str)
+    action_toast_signal = Signal(str)
+    timer_request_signal = Signal(float, str)
+
+    def __init__(self, qapp: QApplication, guard: Optional[SingleInstanceGuard] = None):
+        super().__init__()
+        self.qapp = qapp
+        self.guard = guard or SingleInstanceGuard()
+
+        # Enforce single instance with smooth IPC window activation if guard wasn't pre-acquired
+        if guard is None and settings_manager.get("system.prevent_duplicate_instances", True):
+            if self.guard.is_already_running():
+                if SingleInstanceGuard.notify_existing_instance():
+                    logger.info("Notified existing AURA instance to focus. Exiting.")
+                    sys.exit(0)
+                else:
+                    logger.warning("Mutex owned by unresponsive process. Performing ghost cleanup.")
+                    SingleInstanceGuard.cleanup_ghost_instances()
+                    self.guard.release()
+                    if self.guard.is_already_running():
+                        logger.error("Could not acquire mutex after ghost cleanup.")
+
+        # Initialize local IPC server for window activation
+        self.ipc_server = None
+        self._init_ipc_server()
+
+        # 1. Security & Credentials
+        self.cred_manager = CredentialManager()
+
+        # 2. Audio Engine
+        in_idx = settings_manager.get("audio.input_device_index", None)
+        out_idx = settings_manager.get("audio.output_device_index", None)
+        gain = float(settings_manager.get("audio.input_gain", 1.0))
+        gate_en = settings_manager.get("audio.noise_gate_enabled", True)
+        gate_db = float(settings_manager.get("audio.noise_gate_threshold_db", -45.0))
+        preroll_ms = int(settings_manager.get("audio.pre_roll_ms", 180))
+
+        self.microphone = MicrophoneManager(
+            device_index=in_idx,
+            gain=gain,
+            noise_gate_enabled=gate_en,
+            noise_gate_threshold_db=gate_db,
+            pre_roll_ms=preroll_ms
+        )
+        speed = float(settings_manager.get("audio.playback_speed", 1.0))
+        self.audio_player = AudioPlayer(device_index=out_idx, playback_speed=speed)
+        chimes_en = settings_manager.get("audio.chimes_enabled", True)
+        chimes_vol = float(settings_manager.get("audio.chimes_volume", 0.6))
+        chimes_style = settings_manager.get("audio.chime_style", "subtle_beep")
+        chimes_startup = settings_manager.get("audio.startup_sound_enabled", True)
+        self.chime_player = ChimePlayer(
+            device_index=out_idx,
+            enabled=chimes_en,
+            volume=chimes_vol,
+            sound_style=chimes_style,
+            startup_sound_enabled=chimes_startup
+        )
+
+        # 3. AI Engine
+        self.history_manager = history_manager
+        self.response_controller = ResponseController(
+            audio_player=self.audio_player,
+            on_question_transcribed=self._on_question_transcribed,
+            on_answer_transcribed=self._on_answer_transcribed,
+            on_turn_recorded=self._on_turn_recorded,
+            on_response_started=self._on_response_started
+        )
+        self.session_manager = GeminiSessionManager(
+            response_controller=self.response_controller,
+            credential_manager=self.cred_manager
+        )
+
+        # 4. Controller
+        self._active_timers = []
+        self.controller = PushToTalkController(
+            microphone=self.microphone,
+            audio_player=self.audio_player,
+            session_manager=self.session_manager,
+            on_state_changed=self._on_state_changed,
+            chime_player=self.chime_player,
+            on_question_transcribed=self._on_question_transcribed,
+            on_answer_transcribed=self._on_answer_transcribed,
+            on_answer_streaming=self._on_answer_streaming,
+        )
+        self.response_controller.on_turn_finished = self.controller.on_turn_completed
+
+        # 5. Keyboard System
+        self.shortcut_manager = ShortcutManager(
+            on_press_start=self._on_shortcut_press_start,
+            on_press_end=self.controller.on_key_up,
+            on_reset_topic=self.reset_topic
+        )
+        self.watchdog = KeyboardRecoveryWatchdog(self.shortcut_manager)
+
+        # 6. UI Components
+        self.main_window = MainWindow(self.controller)
+        self.tray_manager = TrayManager()
+        self.tray_quick_panel = TrayQuickPanel(self.controller, self.cred_manager)
+        self.floating_indicator = FloatingStatusIndicator()
+        self.settings_dialog = None
+        self.history_dialog = None
+
+        # Connect signals
+        self._wire_signals()
+
+        # Connect lifecycle sleep/wake recovery
+        self.power_listener = PowerNotificationListener(
+            on_sleep=self._on_system_sleep,
+            on_wake=self._on_system_wake
+        )
+
+    def _wire_signals(self):
+        # Cross-thread Qt signal dispatch
+        self.state_signal.connect(self._handle_state_signal)
+        self.mic_level_signal.connect(self._handle_mic_level_signal)
+        self.question_signal.connect(self.main_window.set_question_text)
+        self.answer_signal.connect(self.main_window.set_answer_text)
+        self.answer_stream_signal.connect(self.main_window.stream_answer_text)
+        self.action_toast_signal.connect(self.main_window.show_action_toast)
+        self.timer_request_signal.connect(self._schedule_qt_timer)
+
+        try:
+            from ai.system_actions import action_dispatcher
+            action_dispatcher.add_action_listener(lambda msg: self.action_toast_signal.emit(msg))
+            action_dispatcher.set_timer_handler(lambda sec, lbl: self.timer_request_signal.emit(sec, lbl))
+        except Exception:
+            pass
+
+        # Connect live mic level updates from microphone manager to Qt signal
+        self.microphone.add_level_listener(lambda dbfs, clip: self.mic_level_signal.emit(dbfs, clip))
+
+        # UI actions
+        self.main_window.new_topic_requested.connect(self.reset_topic)
+        self.main_window.open_history_requested.connect(self.show_history)
+        self.main_window.open_settings_requested.connect(self.show_settings)
+        self.main_window.emergency_stop_requested.connect(self.controller.emergency_stop)
+        self.main_window.voice_changed_requested.connect(self._on_voice_changed)
+        self.main_window.replay_answer_requested.connect(self.controller.replay_last_response)
+        self.main_window.minimized_to_tray_signal.connect(self._on_window_minimized_to_tray)
+        self.main_window.engine_mode_changed.connect(self._on_engine_mode_changed)
+        self.main_window.text_query_submitted.connect(self.controller.submit_text_query)
+        self.main_window.timer_cancel_requested.connect(self._cancel_qt_timer)
+
+        # Tray actions: clicking tray ALWAYS opens the main middle interface
+        self.tray_manager.toggle_quick_panel_requested.connect(self.show_main_window)
+        self.tray_manager.show_window_requested.connect(self.show_main_window)
+        self.tray_manager.history_requested.connect(self.show_history)
+        self.tray_manager.emergency_stop_requested.connect(self.controller.emergency_stop)
+        self.tray_manager.settings_requested.connect(self.show_settings)
+        self.tray_manager.exit_requested.connect(self.shutdown)
+
+        # Quick panel actions
+        self.tray_quick_panel.new_topic_requested.connect(self.reset_topic)
+        self.tray_quick_panel.open_dashboard_requested.connect(self.show_main_window)
+        self.tray_quick_panel.open_history_requested.connect(self.show_history)
+        self.tray_quick_panel.open_settings_requested.connect(self.show_settings)
+        self.tray_quick_panel.quit_requested.connect(self.shutdown)
+
+    def start(self):
+        """Start hardware listeners and display interface."""
+        logger.info("Starting AURA Application...")
+
+        # Start audio streams (Output player + warm idle input stream for zero-latency pre-roll)
+        self.audio_player.start()
+        self.microphone.start()
+
+        # Start AI session based on engine mode
+        engine_mode = settings_manager.get("ai.engine_mode", "cloud")
+        if engine_mode == "local":
+            logger.info("Local engine mode active. Skipping cloud session initialization.")
+            self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
+            try:
+                from ai.local_engine import local_engine
+                local_engine.prewarm_async(
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                )
+            except Exception as e:
+                logger.debug("Pre-warm skip: %s", e)
+        elif self.cred_manager.is_api_key_configured():
+            self.session_manager.start()
+        else:
+            self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
+
+        # Start global keyboard listener and watchdog
+        self.shortcut_manager.start()
+        self.watchdog.start()
+
+        # Show tray icon
+        self.tray_manager.show()
+
+        # Play startup sound feedback if enabled
+        if self.chime_player and settings_manager.get("audio.startup_sound_enabled", True):
+            self.chime_player.play_startup()
+
+        # Check startup mode: start in background if launched with --startup / --minimized or setting is True
+        is_startup_arg = any(arg.lower() in ("--startup", "--minimized", "-minimized", "-startup", "/startup") for arg in sys.argv[1:])
+        start_minimized = is_startup_arg or settings_manager.get("ui.start_minimized", False)
+        if not start_minimized:
+            self.main_window.show()
+        else:
+            logger.info("Application launched in background mode (silent startup in system tray).")
+
+        if settings_manager.get("ui.show_floating_indicator", False):
+            self.floating_indicator.show()
+
+        logger.info("Application started and running in background.")
+
+    def toggle_quick_panel(self):
+        """Always open the main middle interface instead of the corner panel."""
+        self.show_main_window()
+
+    def _init_ipc_server(self):
+        """Start local IPC server so subsequent shortcut launches bring this window to front."""
+        try:
+            from app.single_instance import IPC_SERVER_NAME
+            from PySide6.QtNetwork import QLocalServer
+            QLocalServer.removeServer(IPC_SERVER_NAME)
+            self.ipc_server = QLocalServer(self)
+            self.ipc_server.newConnection.connect(self._on_ipc_connection)
+            if not self.ipc_server.listen(IPC_SERVER_NAME):
+                logger.warning("Could not start single-instance IPC server: %s", self.ipc_server.errorString())
+            else:
+                logger.info("Single-instance IPC server listening on %s", IPC_SERVER_NAME)
+        except Exception as e:
+            logger.warning("IPC server setup exception: %s", e)
+
+    def _on_ipc_connection(self):
+        """Handle incoming IPC activation from another instance."""
+        while self.ipc_server and self.ipc_server.hasPendingConnections():
+            socket = self.ipc_server.nextPendingConnection()
+            if socket:
+                socket.readyRead.connect(lambda s=socket: self._handle_ipc_message(s))
+
+    def _handle_ipc_message(self, socket):
+        try:
+            msg = bytes(socket.readAll()).strip()
+            if b"SHOW" in msg:
+                logger.info("Received external activation signal. Bringing AURA window to front.")
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(0, self.show_main_window)
+                try:
+                    socket.write(b"ACK\n")
+                    socket.flush()
+                    socket.waitForBytesWritten(500)
+                    socket.disconnectFromServer()
+                except Exception:
+                    pass
+        except Exception as e:
+            logger.error("Error processing IPC message: %s", e)
+
+    def _on_window_minimized_to_tray(self):
+        """Show helpful hint once per session when user minimizes window to tray."""
+        if not getattr(self, "_tray_minimized_hint_shown", False):
+            self._tray_minimized_hint_shown = True
+            self.tray_manager.show_message(
+                "AURA Running in Background",
+                "AURA is active in your taskbar tray. Click the desktop shortcut or tray icon anytime to open.",
+                timeout_ms=3000
+            )
+
+    def _on_shortcut_press_start(self):
+        """Called when user presses the hardware shortcut key or clicks to speak."""
+        # Open and bring the main middle window to front so user always sees the interface
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self.show_main_window)
+        self.controller.on_key_down()
+
+    def show_main_window(self):
+        """Bring the main middle window to the front, unminimize, unhide, and focus."""
+        if not hasattr(self, "main_window") or self.main_window is None:
+            return
+
+        # 1. Unhide and restore normal geometry
+        if self.main_window.isHidden():
+            self.main_window.show()
+        if self.main_window.isMinimized():
+            self.main_window.showNormal()
+
+        self.main_window.setWindowState(
+            self.main_window.windowState() & ~Qt.WindowMinimized | Qt.WindowActive
+        )
+        self.main_window.show()
+        self.main_window.raise_()
+        self.main_window.activateWindow()
+
+        # 2. Aggressive Win32 window foregrounding
+        try:
+            import ctypes
+            hwnd = int(self.main_window.winId())
+            user32 = ctypes.windll.user32
+            # Force restore and show
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+
+            fore_hwnd = user32.GetForegroundWindow()
+            fore_thread = user32.GetWindowThreadProcessId(fore_hwnd, None)
+            app_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+
+            if fore_thread != app_thread:
+                user32.AttachThreadInput(fore_thread, app_thread, True)
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                user32.AttachThreadInput(fore_thread, app_thread, False)
+            else:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+
+            # Momentary top-most toggle to ensure it surfaces above all windows
+            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_NOTOPMOST
+        except Exception as e:
+            logger.debug("Win32 foregrounding helper: %s", e)
+
+    def show_settings(self):
+        if not self.settings_dialog:
+            self.settings_dialog = SettingsDialog(
+                shortcut_manager=self.shortcut_manager,
+                microphone=self.microphone,
+                audio_player=self.audio_player,
+                credential_manager=self.cred_manager,
+                chime_player=self.chime_player,
+                parent=None
+            )
+            self.settings_dialog.settings_applied.connect(self._on_settings_applied)
+
+        self.settings_dialog.center_on_screen()
+        self.settings_dialog.show()
+        if self.settings_dialog.isMinimized():
+            self.settings_dialog.showNormal()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def show_history(self):
+        if not self.history_dialog:
+            self.history_dialog = HistoryDialog(
+                hm=self.history_manager,
+                parent=self.main_window
+            )
+
+        self.history_dialog.show()
+        self.history_dialog.activateWindow()
+        self.history_dialog.raise_()
+
+    def reset_topic(self):
+        """Flush active Gemini Live & local offline session context and start fresh topic with zero prior bias."""
+        logger.info("Session Reset / New Topic triggered.")
+        self.controller.reset_topic()
+        try:
+            from ai.local_engine import local_engine
+            local_engine.reset_context()
+        except Exception:
+            pass
+        self.history_manager.start_new_conversation()
+        self.main_window.reset_for_new_topic()
+        self.tray_quick_panel.reset_for_new_topic()
+        import gc
+        gc.collect()
+
+    def _on_turn_recorded(self, question: str, answer: str):
+        """Save completed turn to persistent history."""
+        # If question is empty or voice placeholder, check current question displayed on UI
+        if not question or question == "[Voice Query]":
+            current_q = self.main_window.q_text_lbl.text().strip()
+            if current_q and current_q not in ("Hold your shortcut button and ask a question...", "Listening..."):
+                question = current_q
+        self.history_manager.add_entry(question=question, answer=answer)
+
+    def _on_response_started(self):
+        """Called as soon as Gemini begins delivering the answer."""
+        logger.info("Application: Response started, triggering answer ready chime.")
+        self.controller.on_answer_ready()
+
+    def _on_voice_changed(self, voice_name: str):
+        """User changed voice persona from the main window front panel."""
+        logger.info("Front panel changed voice persona to: %s", voice_name)
+        settings_manager.set("ai.voice", voice_name)
+        settings_manager.save()
+        self.session_manager.update_voice(voice_name)
+
+    def _on_settings_applied(self):
+        """Reload and immediately apply configuration to all live hardware and software components."""
+        logger.info("Applying updated settings across all active application components...")
+
+        # 1. Keyboard and Shortcut System
+        if hasattr(self, "shortcut_manager") and self.shortcut_manager:
+            self.shortcut_manager.reload_from_settings()
+        self.main_window._update_shortcut_badge()
+
+        # 2. UI and Floating Dynamic Island Widget
+        self.main_window.refresh_voice_selection()
+        if settings_manager.get("ui.show_floating_indicator", False):
+            self.floating_indicator.show()
+        else:
+            self.floating_indicator.hide()
+
+        # 3. Audio Input (Microphone hardware, gain, noise gate, pre-roll buffer)
+        if hasattr(self, "microphone") and self.microphone:
+            in_dev = settings_manager.get("audio.input_device_index", None)
+            self.microphone.set_device(in_dev)
+            self.microphone.gain = float(settings_manager.get("audio.input_gain", 1.0))
+            gate_en = settings_manager.get("audio.noise_gate_enabled", True)
+            gate_db = float(settings_manager.get("audio.noise_gate_threshold_db", -45.0))
+            self.microphone.noise_gate_enabled = gate_en
+            self.microphone.noise_gate_threshold_db = gate_db
+            if hasattr(self.microphone, "suppressor"):
+                self.microphone.suppressor.gate_threshold_db = gate_db
+            preroll_ms = int(settings_manager.get("audio.pre_roll_ms", 180))
+            if hasattr(self.microphone, "stream_buffer"):
+                self.microphone.stream_buffer.set_pre_roll_ms(preroll_ms)
+
+        # 4. Audio Output (Speaker hardware & playback speed)
+        out_dev = settings_manager.get("audio.output_device_index", None)
+        if hasattr(self, "audio_player") and self.audio_player:
+            self.audio_player.set_device(out_dev)
+            self.audio_player.set_playback_speed(float(settings_manager.get("audio.playback_speed", 1.0)))
+
+        # 5. Acoustic Sound Feedback & Earcons
+        if hasattr(self, "chime_player") and self.chime_player:
+            self.chime_player.set_enabled(settings_manager.get("audio.chimes_enabled", True))
+            self.chime_player.set_volume(float(settings_manager.get("audio.chimes_volume", 0.6)))
+            self.chime_player.set_device(out_dev)
+            self.chime_player.set_sound_style(settings_manager.get("audio.chime_style", "subtle_beep"))
+            self.chime_player.set_startup_sound_enabled(settings_manager.get("audio.startup_sound_enabled", True))
+
+        # 6. AI Engine Architecture (Cloud vs Local On-Device)
+        engine_mode = settings_manager.get("ai.engine_mode", "cloud")
+        if engine_mode == "cloud":
+            if self.cred_manager.is_api_key_configured():
+                self.session_manager.reconnect()
+            else:
+                self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
+        else:
+            self.session_manager.stop()
+            self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
+            try:
+                from ai.local_engine import local_engine
+                local_engine.prewarm_async(
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                )
+            except Exception as e:
+                logger.debug("Pre-warm note: %s", e)
+
+        if hasattr(self, "main_window") and self.main_window:
+            self.main_window.refresh_engine_mode_ui()
+            self.main_window.refresh_voice_selection()
+        if hasattr(self, "tray_quick_panel") and self.tray_quick_panel:
+            self.tray_quick_panel.refresh_engine_mode()
+
+        logger.info("All settings applied successfully and live hardware reconfigured.")
+
+    def _on_engine_mode_changed(self, mode: str):
+        """Handle live engine mode toggle from the home screen segmented button."""
+        logger.info("Engine mode toggled from home screen segmented switch to: %s", mode)
+        if mode == "local":
+            settings_manager.set("ai.engine_mode", "local")
+            settings_manager.save()
+            # Stop Gemini cloud WebSocket session to cease network activity
+            self.session_manager.stop()
+            self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
+            try:
+                from ai.local_engine import local_engine
+                local_engine.prewarm_async(
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                )
+            except Exception as e:
+                logger.debug("Pre-warm note: %s", e)
+            if self.chime_player:
+                self.chime_player.play_answer_ready()
+            self.main_window.refresh_engine_mode_ui()
+            self.main_window.update_state(AssistantState.IDLE, "Ready (Local)")
+            self.tray_quick_panel.refresh_engine_mode()
+        else:
+            # Cloud mode (API Key)
+            if not self.cred_manager.is_api_key_configured():
+                logger.warning("Switch to Cloud requested, but API Key is missing. Opening settings.")
+                self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
+                self.show_settings()
+                self.main_window.set_engine_mode("local")
+                return
+
+            settings_manager.set("ai.engine_mode", "cloud")
+            settings_manager.save()
+
+            # Evict local models from memory
+            try:
+                from ai.local_engine import local_engine
+                local_engine.unload_model()
+            except Exception as e:
+                logger.error("Error evicting local engine: %s", e)
+
+            # Reconnect Gemini Live WebSocket session
+            self.session_manager.reconnect()
+            self.controller._set_state(AssistantState.IDLE, "Ready")
+            if self.chime_player:
+                self.chime_player.play_answer_ready()
+            self.main_window.refresh_engine_mode_ui()
+            self.main_window.update_state(AssistantState.IDLE, "Ready")
+            self.tray_quick_panel.refresh_engine_mode()
+
+    def _on_state_changed(self, state: AssistantState, message: str):
+        self.state_signal.emit(state.value, message)
+
+    def _on_question_transcribed(self, text: str):
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self.show_main_window)
+        self.question_signal.emit(text)
+
+    def _on_answer_transcribed(self, text: str):
+        self.answer_signal.emit(text)
+        self.tray_quick_panel.set_answer_text(text)
+
+    def _on_answer_streaming(self, partial_text: str):
+        self.answer_stream_signal.emit(partial_text)
+
+    @Slot(float, str)
+    def _schedule_qt_timer(self, duration_sec: float, label: str):
+        """Schedule a main-thread QTimer alert + live countdown badge for voice/text timers."""
+        from PySide6.QtCore import QTimer
+        import uuid
+        secs = max(0.25, float(duration_sec))
+        ms = max(250, int(round(secs * 1000)))
+        timer_id = uuid.uuid4().hex[:8]
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda t=timer, tid=timer_id, lbl=label: self._on_timer_expired(t, tid, lbl))
+        self._active_timers.append(timer)
+        if not hasattr(self, "_timer_id_map"):
+            self._timer_id_map = {}
+        self._timer_id_map[timer_id] = timer
+        if hasattr(self, "main_window") and self.main_window:
+            self.main_window.add_active_timer(timer_id, secs, label)
+        timer.start(ms)
+        logger.info("Scheduled QTimer alert [%s] in %dms: %s", timer_id, ms, label)
+
+    @Slot(str)
+    def _cancel_qt_timer(self, timer_id: str):
+        """Cancel an active countdown timer triggered from MainWindow."""
+        timer_map = getattr(self, "_timer_id_map", {})
+        timer = timer_map.pop(timer_id, None)
+        if timer is not None:
+            try:
+                timer.stop()
+                if timer in self._active_timers:
+                    self._active_timers.remove(timer)
+                timer.deleteLater()
+            except Exception:
+                pass
+        if hasattr(self, "main_window") and self.main_window:
+            self.main_window.show_action_toast("Timer Cancelled")
+        logger.info("Cancelled timer [%s]", timer_id)
+
+    def _on_timer_expired(self, timer, timer_id: str, label: str):
+        """Handle timer expiration with chime, tray balloon notification, and UI alert."""
+        try:
+            if hasattr(self, "_timer_id_map"):
+                self._timer_id_map.pop(timer_id, None)
+            if timer in self._active_timers:
+                self._active_timers.remove(timer)
+            timer.deleteLater()
+        except Exception:
+            pass
+
+        clean_label = (label or "Timer").strip()
+        if self.chime_player:
+            try:
+                self.chime_player.play_answer_ready()
+            except Exception:
+                pass
+        if hasattr(self, "tray_manager") and self.tray_manager:
+            try:
+                self.tray_manager.show_message("AURA Reminder", f"Time is up: {clean_label}")
+            except Exception:
+                pass
+        if hasattr(self, "main_window") and self.main_window:
+            try:
+                self.main_window.remove_active_timer(timer_id)
+                self.main_window.show_action_toast(f"Reminder: {clean_label}")
+                self.main_window.set_answer_text(f"⏰ Reminder: {clean_label}")
+            except Exception:
+                pass
+
+    @Slot(str, str)
+    def _handle_state_signal(self, state_str: str, message: str):
+        state = AssistantState(state_str)
+        self.main_window.update_state(state, message)
+        self.tray_manager.update_state(state_str, message)
+        self.tray_quick_panel.update_state(state, message)
+        self.floating_indicator.set_state(state_str, message)
+
+    @Slot(float, bool)
+    def _handle_mic_level_signal(self, dbfs: float, is_clipping: bool):
+        self.main_window.update_mic_level(dbfs, is_clipping)
+        self.floating_indicator.set_mic_level(dbfs, is_clipping)
+
+    def _on_system_sleep(self):
+        """Prepare hardware and network for system sleep."""
+        logger.info("System sleep detected. Suspending audio and AI connection.")
+        self.audio_player.interrupt()
+        self.session_manager.stop()
+        self.microphone.stop()
+
+    def _on_system_wake(self):
+        """Reinitialize hardware after system resume."""
+        logger.info("System wake detected. Reinitializing hardware...")
+        self.audio_player.start()
+        self.shortcut_manager.reload_from_settings()
+        self.watchdog.restart_hook()
+        self.session_manager.start()
+
+    def shutdown(self):
+        """Clean teardown of all system hooks, audio streams, and background threads."""
+        if getattr(self, "_is_shutting_down", False):
+            return
+        self._is_shutting_down = True
+        logger.info("Shutting down AURA Application...")
+        try:
+            # 1. Immediately hide tray icon
+            if hasattr(self, "tray_manager") and self.tray_manager:
+                try:
+                    self.tray_manager.hide()
+                except Exception:
+                    pass
+
+            # 2. Close and clean up IPC server socket
+            if hasattr(self, "ipc_server") and self.ipc_server:
+                try:
+                    self.ipc_server.close()
+                    from app.single_instance import IPC_SERVER_NAME
+                    from PySide6.QtNetwork import QLocalServer
+                    QLocalServer.removeServer(IPC_SERVER_NAME)
+                except Exception:
+                    pass
+
+            # 3. Close open dialogs and windows
+            if hasattr(self, "history_dialog") and self.history_dialog:
+                self.history_dialog.close()
+            if hasattr(self, "settings_dialog") and self.settings_dialog:
+                self.settings_dialog.close()
+            if hasattr(self, "tray_quick_panel") and self.tray_quick_panel:
+                self.tray_quick_panel.close()
+            if hasattr(self, "main_window") and self.main_window:
+                self.main_window.close()
+
+            # 4. Stop active timers, hardware, and background listeners
+            for t in list(getattr(self, "_active_timers", [])):
+                try:
+                    t.stop()
+                    t.deleteLater()
+                except Exception:
+                    pass
+            if hasattr(self, "_active_timers"):
+                self._active_timers.clear()
+            if hasattr(self, "watchdog") and self.watchdog:
+                self.watchdog.stop()
+            if hasattr(self, "shortcut_manager") and self.shortcut_manager:
+                self.shortcut_manager.stop()
+            if hasattr(self, "microphone") and self.microphone:
+                self.microphone.stop()
+            if hasattr(self, "audio_player") and self.audio_player:
+                self.audio_player.stop()
+            if hasattr(self, "chime_player") and self.chime_player:
+                self.chime_player.stop()
+            if hasattr(self, "session_manager") and self.session_manager:
+                self.session_manager.stop()
+
+            # Evict any local engine models from RAM
+            try:
+                from ai.local_engine import local_engine
+                local_engine.unload_model()
+            except Exception:
+                pass
+
+            # 5. Release single-instance mutex
+            if hasattr(self, "guard") and self.guard:
+                self.guard.release()
+        except Exception as e:
+            logger.error("Error during teardown: %s", e)
+        finally:
+            self.qapp.quit()
