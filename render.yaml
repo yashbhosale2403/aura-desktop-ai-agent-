@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: aura-website
+    runtime: static
+    branch: aura-website-redesign
+    rootDir: website
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
