@@ -1,0 +1,59 @@
+:root {
+  /* Core Palette — Deep Obsidian & Violet Editorial System */
+  --bg-void: #07060b;
+  --bg-elevated: #0f0c18;
+  --bg-surface: #151223;
+  --bg-surface-hover: #1d1831;
+
+  --ink-primary: #f5f2ff;
+  --ink-secondary: #b9b1d4;
+  --ink-muted: #847ca3;
+
+  --violet-electric: #8b5cf6;
+  --violet-bright: #a855f7;
+  --violet-soft: #c49bff;
+  --cyan-telemetry: #38bdf8;
+
+  --hairline: rgba(235, 229, 255, 0.14);
+  --hairline-strong: rgba(235, 229, 255, 0.28);
+  --violet-ring: rgba(168, 85, 247, 0.42);
+
+  /* Typography */
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Fluid Typographic Scale (modeled on DBW 1440px -> 390px clamp discipline) */
+  --text-hero: clamp(50px, 6.6vw, 108px);
+  --text-h2: clamp(46px, 6vw, 90px);
+  --text-lead: clamp(22px, 3vw, 44px);
+  --text-h3: clamp(26px, 3.2vw, 48px);
+  --text-link-md: clamp(19px, 1.65vw, 25px);
+  --text-cta: clamp(15px, 1.15vw, 18px);
+  --text-body-lg: clamp(15px, 1.2vw, 18px);
+  --text-body: clamp(14px, 1.08vw, 16px);
+  --text-eyebrow: clamp(12px, 0.95vw, 14px);
+  --text-legend: clamp(11px, 0.764vw, 12px);
+
+  /* Layout Rhythm */
+  --container-w: calc(100% - 4.167vw);
+  --container-max: 1520px;
+  --header-height: 75px;
+
+  /* Motion Timing */
+  --ease-editorial: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-wipe: cubic-bezier(0.7, 0, 0.3, 1);
+}
+
+@media (max-width: 1000px) {
+  :root {
+    --container-w: calc(100% - 60px);
+  }
+}
+
+@media (max-width: 600px) {
+  :root {
+    --container-w: calc(100% - 40px);
+    --header-height: 64px;
+  }
+}
