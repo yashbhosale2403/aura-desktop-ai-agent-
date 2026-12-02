@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+*.gguf
+*.onnx
+*.db
+*.sqlite*
+*.log
+dist/
+build/
+scratch/
+docs/screenshots/
+cloudrun/tests/
+cloudrun/eval/results_*.json
