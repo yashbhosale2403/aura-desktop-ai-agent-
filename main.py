@@ -26,7 +26,6 @@ except ImportError:
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
 from diagnostics.logging_config import setup_logging
-from app.application import PTTApplication
 
 
 def main():
@@ -72,8 +71,53 @@ def main():
             logger.error("Could not acquire mutex after ghost cleanup.")
             sys.exit(1)
 
-    app_instance = PTTApplication(qapp, guard=guard)
-    app_instance.start()
+    app_instance = None
+    splash = None
+    is_silent_startup = any(
+        arg.lower() in ("--startup", "--minimized", "-minimized", "-startup", "/startup")
+        for arg in sys.argv[1:]
+    )
+
+    if not is_silent_startup:
+        try:
+            from ui.splash_window import SplashWindow
+            splash = SplashWindow()
+            splash.show_centered()
+            splash.set_progress(6, "Loading settings & security vault...")
+        except Exception as e:
+            logger.debug("Splash window skipped: %s", e)
+            splash = None
+
+    def _report_progress(pct: int, msg: str):
+        if splash is not None:
+            if pct >= 100:
+                splash.finish(msg)
+            else:
+                splash.set_progress(pct, msg)
+
+    # Staged subsystem imports so the real loading bar advances cleanly on cold launch
+    import settings.settings_manager  # noqa: F401
+    import security.credential_manager  # noqa: F401
+    _report_progress(20, "Loading audio engine & voice subsystems...")
+
+    import audio.microphone  # noqa: F401
+    import audio.audio_player  # noqa: F401
+    import audio.chime_player  # noqa: F401
+    _report_progress(38, "Loading AI intelligence & local engine...")
+
+    import ai.response_controller  # noqa: F401
+    import ai.session_manager  # noqa: F401
+    import history.history_manager  # noqa: F401
+    _report_progress(54, "Preparing AURA interface & controls...")
+
+    import ui.main_window  # noqa: F401
+    import ui.tray_manager  # noqa: F401
+    import ui.spotlight_window  # noqa: F401
+    from app.application import PTTApplication
+    _report_progress(68, "Initializing application coordinator...")
+
+    app_instance = PTTApplication(qapp, guard=guard, progress_callback=_report_progress)
+    app_instance.start(progress_callback=_report_progress)
 
     exit_code = qapp.exec()
     try:

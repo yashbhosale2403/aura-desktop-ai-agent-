@@ -26,6 +26,7 @@ from ui.theme import (
     COLOR_AURA_PEACH, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
     FONT_FAMILY_PRIMARY, FONT_FAMILY_MONO
 )
+from ui.ui_kit import apply_dark_dwm_frame
 
 logger = logging.getLogger("AURA.HistoryDialog")
 
@@ -613,6 +614,7 @@ class HistoryDialog(QDialog):
         self.setWindowIcon(get_app_icon())
         self.resize(660, 740)
         self.setMinimumSize(500, 540)
+        apply_dark_dwm_frame(self)
 
         self.setStyleSheet(f"""
             QDialog {{

@@ -671,17 +671,97 @@ class SystemActionDispatcher:
             logger.warning("replace_selection_with_text note: %s", e)
             return False
 
+    @staticmethod
+    def _tap_vk(vk_code: int, count: int = 1, delay: float = 0.0) -> None:
+        """Tap a virtual key code cleanly via Win32 keybd_event."""
+        import time as _time
+        KEYEVENTF_KEYUP = 0x0002
+        u = ctypes.windll.user32
+        for _ in range(max(1, int(count))):
+            u.keybd_event(vk_code, 0, 0, 0)
+            u.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+            if delay > 0:
+                _time.sleep(delay)
+
     @classmethod
     def system_control(cls, action: str, value: Optional[str] = None) -> Tuple[bool, str]:
         """
-        Execute Windows power, display, screenshot, window, and theme controls:
-        - lock: Lock PC workstation
-        - minimize_all: Minimize all open windows (show desktop)
-        - screenshot: Capture clean desktop/window PNG to Pictures\\Screenshots
-        - dark_mode / light_mode: Toggle Windows 10/11 Personalize theme
-        - brightness: Adjust laptop/monitor brightness (0-100) via WMI
+        Execute Windows power, display, audio, media, window, screenshot, and theme controls:
+        - lock, minimize_all, screenshot, dark_mode, light_mode, brightness
+        - volume_up, volume_down, volume_set, mute
+        - media_play_pause, media_next, media_prev
+        - snap_left, snap_right, maximize_window, minimize_window, close_window
         """
         act = (action or "").strip().lower()
+
+        # Hardware audio & media virtual-key dispatch table
+        vk_media_map = {
+            "volume_up": (0xAF, 2, "Volume Up", "Turned volume up."),
+            "volume_down": (0xAE, 2, "Volume Down", "Turned volume down."),
+            "mute": (0xAD, 1, "Toggled Mute", "Toggled audio mute."),
+            "media_play_pause": (0xB3, 1, "Play/Pause Media", "Toggled media playback."),
+            "media_next": (0xB0, 1, "Next Track", "Skipped to the next track."),
+            "media_prev": (0xB1, 1, "Previous Track", "Returned to the previous track."),
+        }
+        if act in vk_media_map:
+            vk_code, taps, toast, reply = vk_media_map[act]
+            try:
+                cls._tap_vk(vk_code, count=taps)
+                cls._notify_action(toast)
+                return True, reply
+            except Exception as e:
+                return False, f"Media control failed: {e}"
+
+        if act == "volume_set":
+            m = re.search(r"(\d+)", str(value or ""))
+            if not m:
+                return False, "Please specify a volume percentage between 0 and 100."
+            pct = max(0, min(100, int(m.group(1))))
+            try:
+                cls._tap_vk(0xAE, count=50)  # Reset baseline cleanly to 0%
+                if pct > 0:
+                    cls._tap_vk(0xAF, count=max(1, round(pct / 2.0)))
+                cls._notify_action(f"Volume {pct}%")
+                return True, f"Set volume to {pct} percent."
+            except Exception as e:
+                return False, f"Could not adjust volume: {e}"
+
+        if act in ("snap_left", "snap_right", "maximize_window", "minimize_window", "close_window"):
+            try:
+                import time as _time
+                target_hwnd, win_title, _ = cls._find_target_window(focus="active")
+                if not target_hwnd:
+                    return False, "No active application window found."
+                u = ctypes.windll.user32
+                if act == "maximize_window":
+                    u.ShowWindow(target_hwnd, 3)  # SW_MAXIMIZE
+                    cls._notify_action("Maximized Window")
+                    return True, f"Maximized '{win_title}'."
+                if act == "minimize_window":
+                    u.ShowWindow(target_hwnd, 6)  # SW_MINIMIZE
+                    cls._notify_action("Minimized Window")
+                    return True, f"Minimized '{win_title}'."
+                if act == "close_window":
+                    u.PostMessageW(target_hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                    cls._notify_action("Closed Window")
+                    return True, f"Closed '{win_title}'."
+                # Win+Left / Win+Right snap
+                try:
+                    u.SetForegroundWindow(target_hwnd)
+                    _time.sleep(0.05)
+                except Exception:
+                    pass
+                arrow_vk = 0x25 if act == "snap_left" else 0x27
+                u.keybd_event(0x5B, 0, 0, 0)
+                u.keybd_event(arrow_vk, 0, 0, 0)
+                _time.sleep(0.03)
+                u.keybd_event(arrow_vk, 0, 0x0002, 0)
+                u.keybd_event(0x5B, 0, 0x0002, 0)
+                side = "left" if act == "snap_left" else "right"
+                cls._notify_action(f"Snapped {side.title()}")
+                return True, f"Snapped '{win_title}' to the {side} side."
+            except Exception as e:
+                return False, f"Window action failed: {e}"
 
         if act == "lock":
             try:
@@ -765,6 +845,32 @@ class SystemActionDispatcher:
                 return False, f"Could not adjust brightness: {e}"
 
         return False, f"Unknown system action '{action}'."
+
+    @classmethod
+    def save_note(
+        cls,
+        content: str,
+        title: Optional[str] = None,
+        notes_dir: Optional[Path] = None,
+    ) -> Tuple[bool, str]:
+        """Save a timestamped Markdown note to Documents\\AURA_Notes."""
+        body = (content or "").strip()
+        if not body:
+            return False, "No note content provided."
+        target_dir = Path(notes_dir) if notes_dir else (Path.home() / "Documents" / "AURA_Notes")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.datetime.now()
+        clean_title = (title or body.splitlines()[0][:40] or "Quick Note").strip()
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", clean_title).strip("_")[:36] or "note"
+        fname = f"{now.strftime('%Y-%m-%d_%H%M%S')}_{slug}.md"
+        note_path = target_dir / fname
+        md = f"# {clean_title}\n*{now.strftime('%Y-%m-%d %I:%M %p')}*\n\n{body}\n"
+        try:
+            note_path.write_text(md, encoding="utf-8")
+            cls._notify_action("Saved Note")
+            return True, f"Saved note '{fname}' in Documents AURA_Notes."
+        except Exception as e:
+            return False, f"Could not save note: {e}"
 
     @classmethod
     def read_clipboard(cls) -> Tuple[bool, str]:
@@ -1241,6 +1347,47 @@ Write-Output $res.Text
         if bright_match:
             return cls.system_control("brightness", bright_match.group(1))[1]
 
+        # 3.6 Audio Volume, Media Playback, Window Management, Quick Notes & Macros
+        vol_set = re.search(r"\b(?:set|change|turn)\s+(?:the\s+)?volume\b.*?(\d+)\s*%?", clean_punct)
+        if vol_set:
+            return cls.system_control("volume_set", vol_set.group(1))[1]
+        if re.search(r"\b(?:volume\s+up|increase\s+(?:the\s+)?volume|louder)\b", clean_punct):
+            return cls.system_control("volume_up")[1]
+        if re.search(r"\b(?:volume\s+down|decrease\s+(?:the\s+)?volume|quieter|lower\s+(?:the\s+)?volume)\b", clean_punct):
+            return cls.system_control("volume_down")[1]
+        if re.search(r"\b(?:mute|unmute)\b(?:\s+(?:the\s+)?(?:audio|sound|volume|speakers))?$", clean_punct):
+            return cls.system_control("mute")[1]
+
+        if re.search(r"^(?:play|pause|resume)\s+(?:the\s+)?(?:music|video|media|song|track)$", clean_punct) or clean_punct in ("pause", "resume music"):
+            return cls.system_control("media_play_pause")[1]
+        if re.search(r"\bnext\s+(?:song|track)\b", clean_punct):
+            return cls.system_control("media_next")[1]
+        if re.search(r"\bprevious\s+(?:song|track)\b", clean_punct):
+            return cls.system_control("media_prev")[1]
+
+        if re.search(r"\bsnap\s+(?:this\s+|the\s+|active\s+)?window\s+(?:to\s+(?:the\s+)?)?left\b", clean_punct):
+            return cls.system_control("snap_left")[1]
+        if re.search(r"\bsnap\s+(?:this\s+|the\s+|active\s+)?window\s+(?:to\s+(?:the\s+)?)?right\b", clean_punct):
+            return cls.system_control("snap_right")[1]
+        if re.search(r"\bmaximize\s+(?:this\s+|the\s+|active\s+)?window\b", clean_punct):
+            return cls.system_control("maximize_window")[1]
+        if re.search(r"\bminimize\s+(?:this\s+|the\s+|active\s+)?window\b", clean_punct):
+            return cls.system_control("minimize_window")[1]
+        if re.search(r"\bclose\s+(?:this\s+|the\s+|active\s+)?window\b", clean_punct):
+            return cls.system_control("close_window")[1]
+
+        note_match = re.match(r"^(?:take|save|write|make)\s+(?:a\s+)?note(?:\s+(?:that|saying|about))?[:\s]+(.+)$", text.strip(), re.IGNORECASE)
+        if note_match:
+            return cls.save_note(note_match.group(1))[1]
+
+        try:
+            from ai.macros import macro_manager
+            macro_reply = macro_manager.try_run_macro(text, cls)
+            if macro_reply:
+                return macro_reply
+        except Exception:
+            pass
+
         # 4. Folder Opening (handles STT homophones like "open downward folder" -> Downloads)
         folder_cmd = re.search(
             r"\b(?:open|show|explore|go to|launch)\s+(?:the\s+|my\s+)?([a-z\s]+?)\s*(?:folder|directory)\b",
@@ -1361,6 +1508,16 @@ Write-Output $res.Text
             elif tool_name == "web_search":
                 ok, content = cls.web_search(str(params.get("query", "")))
                 return {"success": ok, "results": content if ok else "", "message": content}
+            elif tool_name == "replace_selection":
+                ok = cls.replace_selection_with_text(str(params.get("text", "")))
+                return {"success": ok, "message": "Replaced highlighted selection." if ok else "Failed to replace selection."}
+            elif tool_name == "save_note":
+                ok, msg = cls.save_note(content=str(params.get("content", "")), title=params.get("title"))
+                return {"success": ok, "message": msg}
+            elif tool_name == "run_macro":
+                from ai.macros import macro_manager
+                ok, msg = macro_manager.run_macro_by_name(str(params.get("name", "")), cls)
+                return {"success": ok, "message": msg}
             else:
                 return {"success": False, "message": f"Unknown tool: {tool_name}"}
         except Exception as e:
@@ -1501,17 +1658,17 @@ Write-Output $res.Text
                 ),
                 types.FunctionDeclaration(
                     name="system_control",
-                    description="Control Windows power, theme, windows, brightness, or save a screenshot PNG ('lock', 'minimize_all', 'screenshot', 'dark_mode', 'light_mode', 'brightness').",
+                    description="Control Windows power, theme, brightness, audio volume, media playback, screenshots, and window layout.",
                     parameters=types.Schema(
                         type="OBJECT",
                         properties={
                             "action": types.Schema(
                                 type="STRING",
-                                description="One of 'lock', 'minimize_all', 'screenshot', 'dark_mode', 'light_mode', 'brightness'."
+                                description="One of 'lock', 'minimize_all', 'screenshot', 'dark_mode', 'light_mode', 'brightness', 'volume_up', 'volume_down', 'volume_set', 'mute', 'media_play_pause', 'media_next', 'media_prev', 'snap_left', 'snap_right', 'maximize_window', 'minimize_window', 'close_window'."
                             ),
                             "value": types.Schema(
                                 type="STRING",
-                                description="Optional numeric percentage for brightness (e.g. '70')."
+                                description="Optional numeric percentage for brightness or volume_set (0-100)."
                             )
                         },
                         required=["action"]
@@ -1547,6 +1704,43 @@ Write-Output $res.Text
                             )
                         },
                         required=["text"]
+                    )
+                ),
+                types.FunctionDeclaration(
+                    name="replace_selection",
+                    description="Replace the currently highlighted text in the active app by pasting improved/rewritten text.",
+                    parameters=types.Schema(
+                        type="OBJECT",
+                        properties={
+                            "text": types.Schema(
+                                type="STRING",
+                                description="Final corrected or rewritten text to paste in place of the selection."
+                            )
+                        },
+                        required=["text"]
+                    )
+                ),
+                types.FunctionDeclaration(
+                    name="save_note",
+                    description="Save a timestamped Markdown quick note in Documents\\AURA_Notes.",
+                    parameters=types.Schema(
+                        type="OBJECT",
+                        properties={
+                            "content": types.Schema(type="STRING", description="Body text of the note."),
+                            "title": types.Schema(type="STRING", description="Optional short note title."),
+                        },
+                        required=["content"]
+                    )
+                ),
+                types.FunctionDeclaration(
+                    name="run_macro",
+                    description="Execute a saved multi-step AURA workflow macro (such as 'work mode', 'focus mode', or 'end work').",
+                    parameters=types.Schema(
+                        type="OBJECT",
+                        properties={
+                            "name": types.Schema(type="STRING", description="Macro name or trigger phrase.")
+                        },
+                        required=["name"]
                     )
                 ),
                 types.FunctionDeclaration(
@@ -1690,12 +1884,15 @@ Write-Output $res.Text
                 "type": "function",
                 "function": {
                     "name": "system_control",
-                    "description": "Control PC lock, minimize_all windows, save screenshot PNG, dark_mode/light_mode theme, or screen brightness.",
+                    "description": "Control PC lock, minimize_all, screenshot PNG, theme, brightness, audio volume, media playback, or active window layout.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "description": "One of 'lock', 'minimize_all', 'screenshot', 'dark_mode', 'light_mode', 'brightness'."},
-                            "value": {"type": "string", "description": "Optional brightness percentage e.g. '70'."},
+                            "action": {
+                                "type": "string",
+                                "description": "Action: lock, minimize_all, screenshot, dark_mode, light_mode, brightness, volume_up, volume_down, volume_set, mute, media_play_pause, media_next, media_prev, snap_left, snap_right, maximize_window, minimize_window, close_window.",
+                            },
+                            "value": {"type": "string", "description": "Optional percentage for brightness or volume_set e.g. '70'."},
                         },
                         "required": ["action"],
                     },
@@ -1727,6 +1924,49 @@ Write-Output $res.Text
                             "text": {"type": "string", "description": "Text to copy to clipboard."}
                         },
                         "required": ["text"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "replace_selection",
+                    "description": "Replace highlighted text in the active app with improved, fixed, or rewritten text.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "description": "Replacement text to paste."}
+                        },
+                        "required": ["text"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "save_note",
+                    "description": "Save a timestamped Markdown note to Documents\\AURA_Notes.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "content": {"type": "string", "description": "Note body."},
+                            "title": {"type": "string", "description": "Optional note title."},
+                        },
+                        "required": ["content"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "run_macro",
+                    "description": "Run a custom multi-step automation macro such as 'work mode', 'focus mode', or 'end work'.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Macro name."}
+                        },
+                        "required": ["name"],
                     },
                 },
             },

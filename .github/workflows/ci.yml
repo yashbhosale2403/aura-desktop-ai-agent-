@@ -1,0 +1,32 @@
+name: AURA CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Run unit, controller & UI test suite
+        run: |
+          pytest tests/test_settings.py tests/test_settings_save_apply.py tests/test_history.py tests/test_recovery.py tests/test_audio.py tests/test_keyboard.py tests/test_shortcut_capture.py tests/test_segmented_switch.py tests/test_tray_quick_panel.py tests/test_push_to_talk.py tests/test_ui_improvements.py -v

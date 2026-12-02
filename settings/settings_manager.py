@@ -44,6 +44,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "local_llm_size": "auto",  # "auto", "balanced", "pro", "vision", "vision_pro", "standard", "lite"
         "local_whisper_model": "base.en",  # "base.en", "small.en", "distil-small.en", "distil-medium.en"
         "offline_web_search": False,
+        "wake_word_enabled": False,
         "language": "Indian English",
         "short_answer_strict": True,
         "max_output_tokens": 1000,

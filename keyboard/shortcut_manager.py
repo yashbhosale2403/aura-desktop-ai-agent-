@@ -25,11 +25,13 @@ class ShortcutManager:
         on_press_start: Optional[Callable[[], None]] = None,
         on_press_end: Optional[Callable[[], None]] = None,
         on_reset_topic: Optional[Callable[[], None]] = None,
+        on_spotlight: Optional[Callable[[], None]] = None,
         listener: Optional[LowLevelKeyboardListener] = None
     ):
         self.on_press_start = on_press_start
         self.on_press_end = on_press_end
         self.on_reset_topic = on_reset_topic
+        self.on_spotlight = on_spotlight
         self.listener = listener or LowLevelKeyboardListener()
         
         # Current active configured shortcut
@@ -317,6 +319,13 @@ class ShortcutManager:
             if self.on_reset_topic:
                 logger.info("Global New Topic hotkey (F9) pressed.")
                 self.on_reset_topic()
+            return
+
+        # Global Spotlight overlay toggle hotkey (Ctrl+Shift+Space / VK_SPACE = 0x20)
+        if event_type == "down" and vk_code == 0x20 and mods.get("ctrl") and mods.get("shift") and not mods.get("alt"):
+            if self.on_spotlight:
+                logger.info("Global Spotlight hotkey (Ctrl+Shift+Space) pressed.")
+                self.on_spotlight()
             return
 
         if not self._shortcut:

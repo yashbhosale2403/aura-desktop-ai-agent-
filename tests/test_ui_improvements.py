@@ -291,4 +291,133 @@ def test_ui_ux_improvements_1_2_3_4_5_7(qapp):
     pill.close()
 
 
+def test_studio_ui_ux_upgrades(qapp):
+    """Verify UI Kit (vector icons, chevron, ToggleSwitch), Zen mode, turn stepper, code blocks & Spotlight."""
+    import os
+    from PySide6.QtWidgets import QCheckBox
+    from ui.ui_kit import apply_dark_dwm_frame, vector_icon, ensure_chevron_png, ToggleSwitch
+    from ui.main_window import MainWindow
+    from ui.spotlight_window import SpotlightOverlay, _format_spotlight_html
+    from controllers.push_to_talk import AssistantState
+    from settings.settings_manager import settings_manager
+
+    # 1. UI Kit primitives (pure QPainter vector icons & animated ToggleSwitch)
+    for icon_name in ("sparkles", "history", "settings", "minimize", "zen", "mic", "send", "copy", "paste", "stop", "chevron_down"):
+        ico = vector_icon(icon_name, "#B87CF8", 16)
+        assert not ico.isNull(), f"vector_icon returned null for {icon_name}"
+
+    chev_path = ensure_chevron_png("#9D95B5")
+    assert os.path.isfile(chev_path)
+
+    sw = ToggleSwitch("Test Toggle")
+    assert isinstance(sw, QCheckBox)
+    assert not sw.isChecked()
+    sw.setChecked(True)
+    assert sw.isChecked()
+    sw.close()
+
+    # 2. MainWindow Studio upgrades
+    mock_controller = MagicMock()
+    mock_controller.current_state = AssistantState.IDLE
+    mock_controller.status_message = "Ready"
+    mock_controller.is_ready.return_value = True
+    mock_controller.shortcut_manager = MagicMock()
+    mock_controller.shortcut_manager.get_trigger_display.return_value = "Key(0x6F)"
+
+    window = MainWindow(controller=mock_controller)
+    orig_key_name = settings_manager.get("shortcut.key_name", "F8")
+    orig_vk = settings_manager.get("shortcut.vk_code", 0x77)
+    try:
+        apply_dark_dwm_frame(window)
+
+        # Friendly shortcut badge formatting ("Key(0x6F)" -> "Num /")
+        settings_manager.set("shortcut.key_name", "Key(0x6F)")
+        settings_manager.set("shortcut.vk_code", 0)
+        window._update_shortcut_badge()
+        assert "Num /" in window.shortcut_hint_lbl.text()
+
+        # Hero Card scoped styling & ambient glow
+        assert window.hero_card.objectName() == "HeroCard"
+        assert "QFrame#HeroCard" in window.hero_card.styleSheet()
+        assert window.hero_glow is not None
+
+        # Fenced code block rendering
+        html_out = window._format_rich_text("Here is code:\n```python\nprint('aura')\n```")
+        assert "#0B0813" in html_out and "python" in html_out and "Consolas" in html_out
+
+        # Persistent action badge inside AnswerCard + Multi-turn stepper
+        window.set_question_text("First question")
+        window.show_action_toast("Opened Notepad")
+        assert not window.action_chip_lbl.isHidden()
+        assert "Opened Notepad" in window.action_chip_lbl.text()
+        window._typewriter_full_text = "First answer"
+        window._finish_typewriter()
+        window.set_question_text("Second question")
+        window.action_chip_lbl.hide()
+        window._typewriter_full_text = "Second answer"
+        window._finish_typewriter()
+        assert len(window._session_turns) == 2
+        assert window.turn_nav_lbl.text() == "2/2"
+        window._step_session_turn(-1)
+        assert window.turn_nav_lbl.text() == "1/2"
+        assert "First answer" in window._raw_answer_text
+        assert not window.action_chip_lbl.isHidden()
+        window._step_session_turn(1)
+        assert window.turn_nav_lbl.text() == "2/2"
+        assert "Second answer" in window._raw_answer_text
+
+        # Zen / Compact mode toggle
+        assert not window._zen_mode
+        window.toggle_zen_mode()
+        assert window._zen_mode is True
+        assert window.q_card.isHidden() is True
+        assert window.a_card.isHidden() is True
+        assert window.quick_chips_row.isHidden() is True
+        window.toggle_zen_mode()
+        assert window._zen_mode is False
+    finally:
+        settings_manager.set("shortcut.key_name", orig_key_name)
+        settings_manager.set("shortcut.vk_code", orig_vk)
+        window.close()
+
+    # 3. Spotlight Overlay polish
+    spot = SpotlightOverlay()
+    try:
+        spot._insert_prefix("@screen ")
+        assert spot.input_box.text().startswith("@screen ")
+        rich = _format_spotlight_html("**AURA**\n```bash\necho ok\n```")
+        assert "<strong" in rich and "<pre" in rich and "bash" in rich
+        spot.set_final_answer("All systems nominal.")
+        assert "All systems nominal." in spot._last_answer
+    finally:
+        spot.close()
+
+
+def test_splash_window_real_progress(qapp):
+    """Verify SplashWindow renders headline, status steps, and monotonic real progress updates."""
+    from ui.splash_window import SplashWindow
+
+    splash = SplashWindow()
+    try:
+        assert "launching" in splash.headline_lbl.text().lower()
+        splash.show_centered()
+        splash.set_progress(25, "Loading audio engine...")
+        assert splash.progress_bar.value() == 25
+        assert splash.pct_lbl.text() == "25%"
+        assert "audio" in splash.status_lbl.text().lower()
+
+        # Monotonic clamp: regression calls never move the bar backward
+        splash.set_progress(10, "Should not rewind")
+        assert splash.progress_bar.value() == 25
+        assert splash.pct_lbl.text() == "25%"
+
+        splash.finish("AURA is ready")
+        assert splash.progress_bar.value() == 100
+        assert splash.pct_lbl.text() == "100%"
+        assert "ready" in splash.headline_lbl.text().lower()
+    finally:
+        splash.close()
+
+
+
 

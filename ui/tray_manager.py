@@ -46,6 +46,7 @@ class TrayManager(QObject):
     """Manages the Windows taskbar notification area (System Tray) icon and menu."""
 
     show_window_requested = Signal()
+    open_spotlight_requested = Signal()
     toggle_quick_panel_requested = Signal()
     history_requested = Signal()
     emergency_stop_requested = Signal()
@@ -98,6 +99,10 @@ class TrayManager(QObject):
         action_open = QAction("✦ Open AURA Window", menu)
         action_open.triggered.connect(self.show_window_requested.emit)
         menu.addAction(action_open)
+
+        action_spot = QAction("⚡ Spotlight Bar (Ctrl+Shift+Space)", menu)
+        action_spot.triggered.connect(self.open_spotlight_requested.emit)
+        menu.addAction(action_spot)
 
         action_stop = QAction("Emergency Stop", menu)
         action_stop.triggered.connect(self.emergency_stop_requested.emit)

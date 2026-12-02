@@ -47,56 +47,232 @@ VISION_PRO_LLM_REPO = "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF"
 VISION_PRO_LLM_FILENAME = "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
 VISION_PRO_MMPROJ_FILENAME = "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
 
+LOCAL_LLM_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "lite",
+        "kind": "llm",
+        "label": "Lite · Qwen2.5 0.5B (Low RAM)",
+        "repo": LITE_LLM_REPO,
+        "files": [LITE_LLM_FILENAME],
+        "vram": "< 1 GB",
+        "est_mb": 470,
+    },
+    {
+        "id": "standard",
+        "kind": "llm",
+        "label": "Standard · Qwen2.5 1.5B (Fast Tools)",
+        "repo": DEFAULT_LLM_REPO,
+        "files": [DEFAULT_LLM_FILENAME],
+        "vram": "~1.5 GB",
+        "est_mb": 1065,
+    },
+    {
+        "id": "balanced",
+        "kind": "llm",
+        "label": "Balanced · Qwen3 4B (Smart GPU)",
+        "repo": BALANCED_LLM_REPO,
+        "files": [BALANCED_LLM_FILENAME],
+        "vram": "~3.2 GB",
+        "est_mb": 2500,
+    },
+    {
+        "id": "pro",
+        "kind": "llm",
+        "label": "Pro · Qwen2.5 7B (Max Offline Brain)",
+        "repo": PRO_LLM_REPO,
+        "files": [PRO_LLM_FILENAME],
+        "vram": "~5.2 GB",
+        "est_mb": 4680,
+    },
+    {
+        "id": "vision",
+        "kind": "llm",
+        "label": "Vision · Qwen2.5-VL 3B (Sees Screen)",
+        "repo": VISION_LLM_REPO,
+        "files": [VISION_LLM_FILENAME, VISION_MMPROJ_FILENAME],
+        "vram": "~3.4 GB",
+        "est_mb": 2650,
+    },
+    {
+        "id": "vision_pro",
+        "kind": "llm",
+        "label": "Vision Pro · Qwen2.5-VL 7B (Max Vision)",
+        "repo": VISION_PRO_LLM_REPO,
+        "files": [VISION_PRO_LLM_FILENAME, VISION_PRO_MMPROJ_FILENAME],
+        "vram": "~6.4 GB",
+        "est_mb": 5600,
+    },
+]
+
 LOCAL_WHISPER_MODELS: Dict[str, Dict[str, str]] = {
     "base.en": {
         "id": "base.en",
         "label": "Fast · Whisper base.en (~145 MB)",
+        "est_mb": "145",
     },
     "small.en": {
         "id": "small.en",
         "label": "Accurate · Whisper small.en (~466 MB)",
+        "est_mb": "466",
     },
     "distil-small.en": {
         "id": "distil-small.en",
         "label": "Fast Technical · Distil-Whisper small.en (~336 MB)",
+        "est_mb": "336",
     },
     "distil-medium.en": {
         "id": "distil-medium.en",
         "label": "High Accuracy · Distil-Whisper medium.en (~756 MB)",
+        "est_mb": "756",
     },
 }
 
 
+def _hf_cache_dir_for_repo(repo_id: str) -> Path:
+    hub_root = Path(os.getenv("HF_HOME") or (Path.home() / ".cache" / "huggingface")) / "hub"
+    return hub_root / f"models--{repo_id.replace('/', '--')}"
+
+
 def get_cached_llm_summary() -> Dict[str, Any]:
     """Return which offline GGUF tiers are already cached locally and total HF cache MB."""
-    specs = {
-        "lite": (LITE_LLM_REPO, [LITE_LLM_FILENAME]),
-        "standard": (DEFAULT_LLM_REPO, [DEFAULT_LLM_FILENAME]),
-        "balanced": (BALANCED_LLM_REPO, [BALANCED_LLM_FILENAME]),
-        "pro": (PRO_LLM_REPO, [PRO_LLM_FILENAME]),
-        "vision": (VISION_LLM_REPO, [VISION_LLM_FILENAME, VISION_MMPROJ_FILENAME]),
-        "vision_pro": (VISION_PRO_LLM_REPO, [VISION_PRO_LLM_FILENAME, VISION_PRO_MMPROJ_FILENAME]),
-    }
     cached: Dict[str, bool] = {}
     total_bytes = 0
     try:
         from huggingface_hub import hf_hub_download
-        for tier, (repo, files) in specs.items():
+        for entry in LOCAL_LLM_CATALOG:
             ok = True
-            for fn in files:
+            for fn in entry["files"]:
                 try:
-                    path = hf_hub_download(repo_id=repo, filename=fn, local_files_only=True)
+                    path = hf_hub_download(repo_id=entry["repo"], filename=fn, local_files_only=True)
                     total_bytes += Path(path).stat().st_size
                 except Exception:
                     ok = False
-            cached[tier] = ok
+            cached[entry["id"]] = ok
     except Exception:
-        for tier in specs:
-            cached[tier] = False
+        for entry in LOCAL_LLM_CATALOG:
+            cached[entry["id"]] = False
     return {
         "cached": cached,
         "total_mb": round(total_bytes / (1024.0 * 1024.0), 1),
     }
+
+
+def get_detailed_model_inventory() -> List[Dict[str, Any]]:
+    """Return detailed download/cache inventory across all offline LLM, Vision, and Whisper models."""
+    rows: List[Dict[str, Any]] = []
+    try:
+        from huggingface_hub import hf_hub_download
+    except Exception:
+        hf_hub_download = None
+
+    for entry in LOCAL_LLM_CATALOG:
+        ok = bool(hf_hub_download)
+        size_bytes = 0
+        if hf_hub_download:
+            for fn in entry["files"]:
+                try:
+                    p = hf_hub_download(repo_id=entry["repo"], filename=fn, local_files_only=True)
+                    size_bytes += Path(p).stat().st_size
+                except Exception:
+                    ok = False
+        rows.append({
+            "id": entry["id"],
+            "kind": "llm",
+            "label": entry["label"],
+            "vram": entry["vram"],
+            "est_mb": entry["est_mb"],
+            "cached": ok,
+            "disk_mb": round(size_bytes / (1024.0 * 1024.0), 1) if ok else 0.0,
+        })
+
+    for wid, meta in LOCAL_WHISPER_MODELS.items():
+        repo_hint = f"Systran/faster-whisper-{wid}" if "distil" not in wid else f"Systran/faster-{wid}"
+        cdir = _hf_cache_dir_for_repo(repo_hint)
+        w_bytes = 0
+        w_ok = False
+        if cdir.exists():
+            try:
+                w_bytes = sum(f.stat().st_size for f in cdir.rglob("*") if f.is_file())
+                w_ok = w_bytes > 50_000_000
+            except Exception:
+                pass
+        rows.append({
+            "id": wid,
+            "kind": "whisper",
+            "label": meta["label"],
+            "vram": "CPU (0 VRAM)",
+            "est_mb": int(meta.get("est_mb", "200")),
+            "cached": w_ok,
+            "disk_mb": round(w_bytes / (1024.0 * 1024.0), 1) if w_ok else 0.0,
+        })
+    return rows
+
+
+def download_model_tier(
+    model_id: str,
+    on_progress: Optional[Callable[[str, int], None]] = None,
+) -> Tuple[bool, str]:
+    """Download a specific offline LLM/Vision or Whisper tier into the local cache cleanly."""
+    llm_entry = next((e for e in LOCAL_LLM_CATALOG if e["id"] == model_id), None)
+    if llm_entry is not None:
+        try:
+            from huggingface_hub import hf_hub_download
+            files = llm_entry["files"]
+            for idx, fn in enumerate(files):
+                if on_progress:
+                    pct = int((idx / max(1, len(files))) * 100)
+                    on_progress(f"Downloading {fn}...", pct)
+                hf_hub_download(repo_id=llm_entry["repo"], filename=fn)
+            if on_progress:
+                on_progress(f"Ready: {llm_entry['label']}", 100)
+            return True, f"Downloaded {llm_entry['label']} cleanly."
+        except Exception as e:
+            return False, f"Failed downloading {llm_entry['label']}: {e}"
+
+    if model_id in LOCAL_WHISPER_MODELS:
+        try:
+            from faster_whisper import download_model
+            if on_progress:
+                on_progress(f"Downloading Whisper {model_id}...", 15)
+            download_model(model_id)
+            if on_progress:
+                on_progress(f"Ready: Whisper {model_id}", 100)
+            return True, f"Downloaded Whisper {model_id} cleanly."
+        except Exception as e:
+            return False, f"Failed downloading Whisper {model_id}: {e}"
+
+    return False, f"Unknown model tier '{model_id}'."
+
+
+def delete_cached_model_tier(model_id: str) -> Tuple[bool, str]:
+    """Delete a cached model repo folder from local disk safely (evicting active RAM/VRAM first)."""
+    import shutil
+    try:
+        local_engine.unload_model()
+    except Exception:
+        pass
+
+    llm_entry = next((e for e in LOCAL_LLM_CATALOG if e["id"] == model_id), None)
+    if llm_entry is not None:
+        cdir = _hf_cache_dir_for_repo(llm_entry["repo"])
+        if not cdir.exists():
+            return False, f"{llm_entry['label']} is not cached on disk."
+        try:
+            shutil.rmtree(cdir, ignore_errors=False)
+            return True, f"Removed cached files for {llm_entry['label']}."
+        except Exception as e:
+            return False, f"Could not delete cache: {e}"
+
+    if model_id in LOCAL_WHISPER_MODELS:
+        removed = False
+        for repo_hint in (f"Systran/faster-whisper-{model_id}", f"Systran/faster-{model_id}"):
+            cdir = _hf_cache_dir_for_repo(repo_hint)
+            if cdir.exists():
+                shutil.rmtree(cdir, ignore_errors=True)
+                removed = True
+        return (True, f"Removed cached Whisper {model_id}.") if removed else (False, f"Whisper {model_id} cache not found.")
+
+    return False, f"Unknown model tier '{model_id}'."
 
 
 def detect_vulkan_devices() -> List[Tuple[int, int, str]]:
@@ -1246,6 +1422,11 @@ class LocalAIEngine:
                 sel = action_dispatcher.capture_selected_text(max_chars=1400)
                 if sel:
                     prompt_text = f"{prompt_text}\n\n[User Highlighted Selection]:\n{sel}"
+                    if any(w in lower_q for w in ("replace", "paste", "inline", "in place")):
+                        prompt_text += (
+                            "\n[Instruction: Transform the highlighted text above and call the "
+                            "replace_selection tool with the improved text so it pastes back cleanly.]"
+                        )
             except Exception:
                 pass
 

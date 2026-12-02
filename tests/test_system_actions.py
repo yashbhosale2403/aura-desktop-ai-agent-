@@ -471,6 +471,9 @@ def test_offline_gpu_tool_calling_vision_and_eviction(monkeypatch):
         "system_control",
         "read_document",
         "copy_to_clipboard",
+        "replace_selection",
+        "save_note",
+        "run_macro",
     }
     assert expected_tools == schema_names
     web_schemas = action_dispatcher.get_openai_tool_schemas(include_web=True)
@@ -728,6 +731,106 @@ def test_phase1_phase2_phase3_optimizations(tmp_path):
         assert hasattr(win, "chk_offline_web")
     finally:
         win.close()
+
+
+def test_all_seven_aura_upgrades(tmp_path):
+    """Verify OS volume/media/window controls, save_note, replace_selection, macros, model manager, spotlight, wake word, and CI file."""
+    from unittest.mock import MagicMock
+    from PySide6.QtWidgets import QApplication
+    from ai.macros import MacroManager
+    from audio.wake_word import WakeWordDetector
+    from ui.spotlight_window import SpotlightOverlay
+    from ui.model_manager_dialog import ModelManagerDialog, MacroEditorDialog
+    from ui.settings_window import SettingsDialog
+    from keyboard.shortcut_manager import ShortcutManager
+    import ai.local_engine as local_mod
+
+    # 1. OS Audio, Media, & Window Snap/Max/Min/Close controls
+    with patch.object(SystemActionDispatcher, "_tap_vk") as mock_tap:
+        assert "Turned volume up" in action_dispatcher.parse_and_execute("volume up")
+        assert "Toggled audio mute" in action_dispatcher.parse_and_execute("mute volume")
+        assert "Skipped to the next track" in action_dispatcher.parse_and_execute("next song")
+        assert "Toggled media playback" in action_dispatcher.parse_and_execute("pause music")
+        ok_vs, msg_vs = action_dispatcher.system_control("volume_set", "40")
+        assert ok_vs is True and "40 percent" in msg_vs
+        assert mock_tap.called
+
+    with patch.object(SystemActionDispatcher, "_find_target_window", return_value=(12345, "Notepad", None)), \
+         patch("ctypes.windll.user32.ShowWindow", return_value=1) as mock_sw, \
+         patch("ctypes.windll.user32.PostMessageW", return_value=1) as mock_pm:
+        assert "Maximized 'Notepad'" in action_dispatcher.parse_and_execute("maximize active window")
+        assert "Minimized 'Notepad'" in action_dispatcher.parse_and_execute("minimize active window")
+        assert "Closed 'Notepad'" in action_dispatcher.parse_and_execute("close active window")
+        assert mock_sw.call_count == 2
+        mock_pm.assert_called_once()
+
+    # 2. Quick Note tool & Inline Selection Replacement tool
+    notes_dir = tmp_path / "AURA_Notes"
+    ok_n, msg_n = action_dispatcher.save_note("Remember to benchmark 4B model", title="Benchmark", notes_dir=notes_dir)
+    assert ok_n is True and len(list(notes_dir.glob("*.md"))) == 1
+    with patch.object(SystemActionDispatcher, "replace_selection_with_text", return_value=True) as mock_rep:
+        res_rep = action_dispatcher.execute_tool_call("replace_selection", {"text": "Polished text."})
+        assert res_rep["success"] is True
+        mock_rep.assert_called_once_with("Polished text.")
+
+    # 3. Custom Voice Macros engine
+    mm = MacroManager(file_path=tmp_path / "macros.json")
+    assert mm.save_macro(
+        "study mode",
+        ["start study mode", "study time"],
+        [{"tool": "get_system_info", "args": {"metric": "date"}}],
+    )
+    ok_m, msg_m = mm.run_macro_by_name("start study mode", action_dispatcher)
+    assert ok_m is True and "study mode" in msg_m
+    assert mm.delete_macro("study mode") is True
+
+    # 4. Model Manager Catalog, Inventory, & Delete protection
+    inv = local_mod.get_detailed_model_inventory()
+    inv_ids = {item["id"] for item in inv}
+    assert {"lite", "standard", "balanced", "pro", "vision", "vision_pro", "base.en", "small.en"}.issubset(inv_ids)
+
+    # 5. Spotlight Overlay UI
+    app = QApplication.instance() or QApplication([])
+    spot = SpotlightOverlay()
+    submitted = []
+    spot.query_submitted.connect(lambda q, s: submitted.append((q, s)))
+    spot.input_box.setText("Check my CPU usage")
+    spot._on_submit()
+    assert submitted == [("Check my CPU usage", False)]
+    spot.set_final_answer("CPU usage is 12%.")
+    assert spot.answer_view.toPlainText() == "CPU usage is 12%."
+    spot.close()
+
+    # 6. Opt-In Wake Word detector (strict off by default)
+    assert WakeWordDetector.matches_wake_phrase("Hey AURA open downloads") is True
+    assert WakeWordDetector.matches_wake_phrase("just talking randomly") is False
+    wd = WakeWordDetector(microphone_manager=MagicMock())
+    assert wd._enabled is False
+    wd.start()
+    assert wd._enabled is True
+    wd.stop()
+    assert wd._enabled is False
+
+    # 7. Settings Model Manager & Macro Editor UIs + CI workflow file present
+    cred_mock = MagicMock()
+    cred_mock.get_api_key.return_value = None
+    cred_mock.is_api_key_configured.return_value = False
+    sd = SettingsDialog(ShortcutManager(), MagicMock(), MagicMock(), cred_mock)
+    assert hasattr(sd, "btn_manage_models")
+    assert hasattr(sd, "btn_manage_macros")
+    assert hasattr(sd, "chk_wake_word")
+    sd.close()
+
+    mmd = ModelManagerDialog()
+    assert mmd.list_models.count() >= 10
+    mmd.close()
+
+    med = MacroEditorDialog()
+    assert med.list_macros.count() >= 1
+    med.close()
+
+    assert (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml").exists()
+
 
 
 

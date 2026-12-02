@@ -6,7 +6,7 @@ Keyboard Hook, Windows Tray, and Lifecycle recovery.
 
 import sys
 import logging
-from typing import Optional
+from typing import Optional, Callable
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import QObject, Signal, Slot, Qt
 
@@ -29,6 +29,8 @@ from ui.history_dialog import HistoryDialog
 from ui.tray_manager import TrayManager
 from ui.tray_quick_panel import TrayQuickPanel
 from ui.status_indicator import FloatingStatusIndicator
+from ui.spotlight_window import SpotlightOverlay
+from audio.wake_word import WakeWordDetector
 
 logger = logging.getLogger("AURA.Application")
 
@@ -44,11 +46,25 @@ class PTTApplication(QObject):
     answer_stream_signal = Signal(str)
     action_toast_signal = Signal(str)
     timer_request_signal = Signal(float, str)
+    spotlight_toggle_signal = Signal()
+    wake_trigger_signal = Signal()
 
-    def __init__(self, qapp: QApplication, guard: Optional[SingleInstanceGuard] = None):
+    def __init__(
+        self,
+        qapp: QApplication,
+        guard: Optional[SingleInstanceGuard] = None,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ):
         super().__init__()
         self.qapp = qapp
         self.guard = guard or SingleInstanceGuard()
+
+        def _prog(pct: int, msg: str):
+            if progress_callback is not None:
+                try:
+                    progress_callback(pct, msg)
+                except Exception:
+                    pass
 
         # Enforce single instance with smooth IPC window activation if guard wasn't pre-acquired
         if guard is None and settings_manager.get("system.prevent_duplicate_instances", True):
@@ -126,20 +142,29 @@ class PTTApplication(QObject):
             on_answer_streaming=self._on_answer_streaming,
         )
         self.response_controller.on_turn_finished = self.controller.on_turn_completed
+        _prog(76, "Registering global shortcuts & wake-word monitor...")
 
         # 5. Keyboard System
         self.shortcut_manager = ShortcutManager(
             on_press_start=self._on_shortcut_press_start,
             on_press_end=self.controller.on_key_up,
-            on_reset_topic=self.reset_topic
+            on_reset_topic=self.reset_topic,
+            on_spotlight=lambda: self.spotlight_toggle_signal.emit(),
         )
         self.watchdog = KeyboardRecoveryWatchdog(self.shortcut_manager)
+        _prog(82, "Building AURA workspace window...")
 
-        # 6. UI Components
+        # 6. UI Components & Opt-in Wake Word
         self.main_window = MainWindow(self.controller)
         self.tray_manager = TrayManager()
         self.tray_quick_panel = TrayQuickPanel(self.controller, self.cred_manager)
         self.floating_indicator = FloatingStatusIndicator()
+        self.spotlight_overlay = SpotlightOverlay()
+        self.wake_detector = WakeWordDetector(
+            microphone_manager=self.microphone,
+            on_wake_detected=lambda: self.wake_trigger_signal.emit(),
+            is_busy_fn=lambda: self.controller.current_state != AssistantState.IDLE,
+        )
         self.settings_dialog = None
         self.history_dialog = None
 
@@ -161,6 +186,8 @@ class PTTApplication(QObject):
         self.answer_stream_signal.connect(self.main_window.stream_answer_text)
         self.action_toast_signal.connect(self.main_window.show_action_toast)
         self.timer_request_signal.connect(self._schedule_qt_timer)
+        self.spotlight_toggle_signal.connect(self.spotlight_overlay.toggle_spotlight)
+        self.wake_trigger_signal.connect(self._on_wake_word_triggered)
 
         try:
             from ai.system_actions import action_dispatcher
@@ -182,11 +209,18 @@ class PTTApplication(QObject):
         self.main_window.minimized_to_tray_signal.connect(self._on_window_minimized_to_tray)
         self.main_window.engine_mode_changed.connect(self._on_engine_mode_changed)
         self.main_window.text_query_submitted.connect(self.controller.submit_text_query)
+        self.main_window.open_spotlight_requested.connect(self.spotlight_overlay.toggle_spotlight)
         self.main_window.timer_cancel_requested.connect(self._cancel_qt_timer)
+
+        # Spotlight overlay signals
+        self.spotlight_overlay.query_submitted.connect(self.controller.submit_text_query)
+        self.spotlight_overlay.mic_requested.connect(self._on_spotlight_mic_clicked)
+        self.spotlight_overlay.open_full_requested.connect(self.show_main_window)
 
         # Tray actions: clicking tray ALWAYS opens the main middle interface
         self.tray_manager.toggle_quick_panel_requested.connect(self.show_main_window)
         self.tray_manager.show_window_requested.connect(self.show_main_window)
+        self.tray_manager.open_spotlight_requested.connect(self.spotlight_overlay.toggle_spotlight)
         self.tray_manager.history_requested.connect(self.show_history)
         self.tray_manager.emergency_stop_requested.connect(self.controller.emergency_stop)
         self.tray_manager.settings_requested.connect(self.show_settings)
@@ -199,14 +233,23 @@ class PTTApplication(QObject):
         self.tray_quick_panel.open_settings_requested.connect(self.show_settings)
         self.tray_quick_panel.quit_requested.connect(self.shutdown)
 
-    def start(self):
+    def start(self, progress_callback: Optional[Callable[[int, str], None]] = None):
         """Start hardware listeners and display interface."""
         logger.info("Starting AURA Application...")
 
+        def _prog(pct: int, msg: str):
+            if progress_callback is not None:
+                try:
+                    progress_callback(pct, msg)
+                except Exception:
+                    pass
+
+        _prog(88, "Starting microphone & speaker streams...")
         # Start audio streams (Output player + warm idle input stream for zero-latency pre-roll)
         self.audio_player.start()
         self.microphone.start()
 
+        _prog(94, "Connecting AI engine & global hotkeys...")
         # Start AI session based on engine mode
         engine_mode = settings_manager.get("ai.engine_mode", "cloud")
         if engine_mode == "local":
@@ -224,9 +267,11 @@ class PTTApplication(QObject):
         else:
             self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
 
-        # Start global keyboard listener and watchdog
+        # Start global keyboard listener, watchdog, and opt-in wake word detector
         self.shortcut_manager.start()
         self.watchdog.start()
+        if hasattr(self, "wake_detector") and self.wake_detector:
+            self.wake_detector.set_enabled(bool(settings_manager.get("ai.wake_word_enabled", False)))
 
         # Show tray icon
         self.tray_manager.show()
@@ -238,6 +283,7 @@ class PTTApplication(QObject):
         # Check startup mode: start in background if launched with --startup / --minimized or setting is True
         is_startup_arg = any(arg.lower() in ("--startup", "--minimized", "-minimized", "-startup", "/startup") for arg in sys.argv[1:])
         start_minimized = is_startup_arg or settings_manager.get("ui.start_minimized", False)
+        _prog(100, "Ready in system tray" if start_minimized else "AURA is ready")
         if not start_minimized:
             self.main_window.show()
         else:
@@ -488,6 +534,8 @@ class PTTApplication(QObject):
             self.main_window.refresh_voice_selection()
         if hasattr(self, "tray_quick_panel") and self.tray_quick_panel:
             self.tray_quick_panel.refresh_engine_mode()
+        if hasattr(self, "wake_detector") and self.wake_detector:
+            self.wake_detector.set_enabled(bool(settings_manager.get("ai.wake_word_enabled", False)))
 
         logger.info("All settings applied successfully and live hardware reconfigured.")
 
@@ -545,15 +593,33 @@ class PTTApplication(QObject):
 
     def _on_question_transcribed(self, text: str):
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self.show_main_window)
+        if not (hasattr(self, "spotlight_overlay") and self.spotlight_overlay and self.spotlight_overlay.isVisible()):
+            QTimer.singleShot(0, self.show_main_window)
         self.question_signal.emit(text)
 
     def _on_answer_transcribed(self, text: str):
         self.answer_signal.emit(text)
         self.tray_quick_panel.set_answer_text(text)
+        if hasattr(self, "spotlight_overlay") and self.spotlight_overlay:
+            self.spotlight_overlay.set_final_answer(text)
 
     def _on_answer_streaming(self, partial_text: str):
         self.answer_stream_signal.emit(partial_text)
+        if hasattr(self, "spotlight_overlay") and self.spotlight_overlay:
+            self.spotlight_overlay.update_streaming_answer(partial_text)
+
+    @Slot()
+    def _on_spotlight_mic_clicked(self):
+        if self.controller.current_state == AssistantState.LISTENING:
+            self.controller.on_key_up()
+        else:
+            self.controller.on_key_down()
+
+    @Slot()
+    def _on_wake_word_triggered(self):
+        self.spotlight_overlay.show_spotlight()
+        if self.controller.current_state == AssistantState.IDLE:
+            self.controller.on_key_down()
 
     @Slot(float, str)
     def _schedule_qt_timer(self, duration_sec: float, label: str):
@@ -681,6 +747,10 @@ class PTTApplication(QObject):
                 self.settings_dialog.close()
             if hasattr(self, "tray_quick_panel") and self.tray_quick_panel:
                 self.tray_quick_panel.close()
+            if hasattr(self, "spotlight_overlay") and self.spotlight_overlay:
+                self.spotlight_overlay.close()
+            if hasattr(self, "wake_detector") and self.wake_detector:
+                self.wake_detector.stop()
             if hasattr(self, "main_window") and self.main_window:
                 self.main_window.close()
 

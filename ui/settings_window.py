@@ -27,6 +27,7 @@ from settings.settings_manager import settings_manager
 from app.lifecycle import WindowsStartupManager
 from ui.keyboard_settings import KeyboardSettingsWidget
 from ui.microphone_settings import MicrophoneSettingsWidget
+from ui.ui_kit import apply_dark_dwm_frame, ensure_chevron_png, ToggleSwitch
 from ai.prompt_config import VOICE_PROFILES, AVAILABLE_VOICES, DEFAULT_MODEL, DEFAULT_VOICE
 from ui.theme import (
     COLOR_BG_ROOT, COLOR_BG_CARD, COLOR_BG_CARD_RGBA, COLOR_BG_SIDEBAR, COLOR_BG_INPUT,
@@ -116,11 +117,20 @@ class SettingsDialog(QDialog):
                 color: {COLOR_TEXT_PRIMARY};
                 border: 1px solid rgba(184, 124, 248, 0.22);
                 border-radius: 9px;
-                padding: 7px 11px;
+                padding: 7px 26px 7px 11px;
                 font-size: 12px;
             }}
             QComboBox:focus {{
                 border: 1px solid {COLOR_AURA_LAVENDER};
+            }}
+            QComboBox::drop-down {{
+                border: none;
+                width: 24px;
+            }}
+            QComboBox::down-arrow {{
+                image: url({ensure_chevron_png("#9D95B5")});
+                width: 12px;
+                height: 12px;
             }}
             QComboBox QAbstractItemView {{
                 background-color: #1A1429;
@@ -212,6 +222,7 @@ class SettingsDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        apply_dark_dwm_frame(self)
         self.center_on_screen()
 
     def keyPressEvent(self, event):
@@ -832,10 +843,27 @@ class SettingsDialog(QDialog):
         btn_max.clicked.connect(lambda: _apply_preset("pro", "small.en"))
         btn_low.clicked.connect(lambda: _apply_preset("lite", "base.en"))
 
-        self.chk_offline_web = QCheckBox("Allow Live Web Search in Offline Model Mode (when internet is available)")
+        self.chk_offline_web = ToggleSwitch("Allow Live Web Search in Offline Model Mode (when internet is available)")
         self.chk_offline_web.setChecked(bool(settings_manager.get("ai.offline_web_search", False)))
-        self.chk_offline_web.setStyleSheet("color: #D4D4D8; font-size: 12px;")
         local_layout.addWidget(self.chk_offline_web)
+
+        self.chk_wake_word = ToggleSwitch("Hands-Free Wake Word ('Hey AURA') — optional, off by default for zero-listen privacy")
+        self.chk_wake_word.setChecked(bool(settings_manager.get("ai.wake_word_enabled", False)))
+        local_layout.addWidget(self.chk_wake_word)
+
+        mgr_row = QHBoxLayout()
+        self.btn_manage_models = QPushButton("📦 Manage Offline Models (Download / Delete)")
+        self.btn_manage_macros = QPushButton("⚡ Voice Macros & Routines")
+        for mb in (self.btn_manage_models, self.btn_manage_macros):
+            mb.setStyleSheet(
+                "QPushButton { background-color: #1B152A; color: #E4E4E7; border: 1px solid rgba(184,124,248,0.32); "
+                "border-radius: 8px; padding: 6px 12px; font-size: 11px; font-weight: 600; } "
+                "QPushButton:hover { background-color: #2A2042; border-color: rgba(184,124,248,0.65); }"
+            )
+            mgr_row.addWidget(mb)
+        self.btn_manage_models.clicked.connect(self._open_model_manager)
+        self.btn_manage_macros.clicked.connect(self._open_macro_editor)
+        local_layout.addLayout(mgr_row)
 
         try:
             from ai.local_engine import _configure_vulkan_gpu, get_cached_llm_summary
@@ -1000,27 +1028,27 @@ class SettingsDialog(QDialog):
         b_layout = QVBoxLayout(box)
         b_layout.setSpacing(12)
 
-        self.chk_startup = QCheckBox("Start with Windows (Launch silently in system tray)")
+        self.chk_startup = ToggleSwitch("Start with Windows (Launch silently in system tray)")
         self.chk_startup.setChecked(WindowsStartupManager.is_startup_enabled())
         b_layout.addWidget(self.chk_startup)
 
-        self.chk_start_minimized = QCheckBox("Start AURA minimized to system tray")
+        self.chk_start_minimized = ToggleSwitch("Start AURA minimized to system tray")
         self.chk_start_minimized.setChecked(settings_manager.get("ui.start_minimized", False))
         b_layout.addWidget(self.chk_start_minimized)
 
-        self.chk_tray = QCheckBox("Minimize to system tray on window close (✕)")
+        self.chk_tray = ToggleSwitch("Minimize to system tray on window close (✕)")
         self.chk_tray.setChecked(settings_manager.get("system.minimize_to_tray", True))
         b_layout.addWidget(self.chk_tray)
 
-        self.chk_notifs = QCheckBox("Show Windows desktop notifications on connection errors")
+        self.chk_notifs = ToggleSwitch("Show Windows desktop notifications on connection errors")
         self.chk_notifs.setChecked(settings_manager.get("system.notifications_enabled", True))
         b_layout.addWidget(self.chk_notifs)
 
-        self.chk_single_instance = QCheckBox("Prevent duplicate instances (Single-Instance Mutex Guard)")
+        self.chk_single_instance = ToggleSwitch("Prevent duplicate instances (Single-Instance Mutex Guard)")
         self.chk_single_instance.setChecked(settings_manager.get("system.prevent_duplicate_instances", True))
         b_layout.addWidget(self.chk_single_instance)
 
-        self.chk_floating = QCheckBox("Show Dynamic Island status pill widget on desktop")
+        self.chk_floating = ToggleSwitch("Show Dynamic Island status pill widget on desktop")
         self.chk_floating.setChecked(settings_manager.get("ui.show_floating_indicator", False))
         b_layout.addWidget(self.chk_floating)
 
@@ -1046,15 +1074,15 @@ class SettingsDialog(QDialog):
         pref_layout = QVBoxLayout(pref_box)
         pref_layout.setSpacing(12)
 
-        self.chk_retain_transcripts = QCheckBox("Save conversation transcripts in local history database")
+        self.chk_retain_transcripts = ToggleSwitch("Save conversation transcripts in local history database")
         self.chk_retain_transcripts.setChecked(settings_manager.get("privacy.retain_transcripts", True))
         pref_layout.addWidget(self.chk_retain_transcripts)
 
-        self.chk_retain_audio = QCheckBox("Cache audio response turns in memory for instant replay")
+        self.chk_retain_audio = ToggleSwitch("Cache audio response turns in memory for instant replay")
         self.chk_retain_audio.setChecked(settings_manager.get("privacy.retain_audio", True))
         pref_layout.addWidget(self.chk_retain_audio)
 
-        self.chk_strict_idle = QCheckBox("Strict Zero-Listen Idle (Hardware mic completely closed when idle)")
+        self.chk_strict_idle = ToggleSwitch("Strict Zero-Listen Idle (Hardware mic completely closed when idle)")
         self.chk_strict_idle.setChecked(settings_manager.get("privacy.strict_zero_listen_idle", False))
         pref_layout.addWidget(self.chk_strict_idle)
 
@@ -1121,15 +1149,15 @@ class SettingsDialog(QDialog):
         pref_layout = QVBoxLayout(pref_box)
         pref_layout.setSpacing(12)
 
-        self.chk_retain_transcripts = QCheckBox("Save conversation transcripts in local history database")
+        self.chk_retain_transcripts = ToggleSwitch("Save conversation transcripts in local history database")
         self.chk_retain_transcripts.setChecked(settings_manager.get("privacy.retain_transcripts", True))
         pref_layout.addWidget(self.chk_retain_transcripts)
 
-        self.chk_retain_audio = QCheckBox("Cache audio response turns in memory for instant replay")
+        self.chk_retain_audio = ToggleSwitch("Cache audio response turns in memory for instant replay")
         self.chk_retain_audio.setChecked(settings_manager.get("privacy.retain_audio", True))
         pref_layout.addWidget(self.chk_retain_audio)
 
-        self.chk_strict_idle = QCheckBox("Strict Zero-Listen Idle (Hardware mic completely closed when idle)")
+        self.chk_strict_idle = ToggleSwitch("Strict Zero-Listen Idle (Hardware mic completely closed when idle)")
         self.chk_strict_idle.setChecked(settings_manager.get("privacy.strict_zero_listen_idle", False))
         pref_layout.addWidget(self.chk_strict_idle)
 
@@ -1209,6 +1237,16 @@ class SettingsDialog(QDialog):
         else:
             self.txt_api_key.setEchoMode(QLineEdit.Password)
             btn.setText("Show")
+
+    def _open_model_manager(self):
+        from ui.model_manager_dialog import ModelManagerDialog
+        dlg = ModelManagerDialog(self)
+        dlg.exec()
+
+    def _open_macro_editor(self):
+        from ui.model_manager_dialog import MacroEditorDialog
+        dlg = MacroEditorDialog(self)
+        dlg.exec()
 
     def _on_voice_changed(self, index: int):
         profile = self.combo_voice.itemData(index)
@@ -1297,6 +1335,8 @@ class SettingsDialog(QDialog):
                     pass
         if hasattr(self, "chk_offline_web"):
             settings_manager.set("ai.offline_web_search", self.chk_offline_web.isChecked())
+        if hasattr(self, "chk_wake_word"):
+            settings_manager.set("ai.wake_word_enabled", self.chk_wake_word.isChecked())
         if hasattr(self, "combo_local_voice"):
             new_lvoice = self.combo_local_voice.currentData() or "en_US-amy-medium"
             old_lvoice = settings_manager.get("ai.local_voice", "en_US-amy-medium")

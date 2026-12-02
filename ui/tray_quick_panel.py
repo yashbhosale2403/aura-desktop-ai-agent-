@@ -27,6 +27,7 @@ from ui.theme import (
     COLOR_AURA_MAGENTA, COLOR_AURA_PEACH, COLOR_AURA_CORAL,
     COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, FONT_FAMILY_PRIMARY,
 )
+from ui.ui_kit import apply_dark_dwm_frame
 
 logger = logging.getLogger("AURA.TrayQuickPanel")
 
@@ -128,6 +129,7 @@ class TrayQuickPanel(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setFixedWidth(380)
+        apply_dark_dwm_frame(self)
 
         # Style palette: Cosmic Obsidian & Luminous Violet (matches MainWindow)
         self.setStyleSheet(f"""

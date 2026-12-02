@@ -25,6 +25,7 @@ from settings.settings_manager import settings_manager
 from diagnostics.performance_monitor import perf_monitor
 from ui.voice_orb_widget import VoiceOrbWidget
 from ui.segmented_switch import SegmentedEngineSwitch
+from ui.ui_kit import apply_dark_dwm_frame, vector_icon, ensure_chevron_png
 from ui.theme import (
     COLOR_BG_ROOT, COLOR_BG_CARD, COLOR_BG_CARD_RGBA, COLOR_BG_CARD_HOVER,
     COLOR_BG_INPUT, COLOR_BORDER_SUBTLE, COLOR_BORDER_MEDIUM, COLOR_BORDER_ACTIVE,
@@ -111,6 +112,7 @@ class MainWindow(QMainWindow):
 
     new_topic_requested = Signal()
     open_history_requested = Signal()
+    open_spotlight_requested = Signal()
     open_settings_requested = Signal()
     emergency_stop_requested = Signal()
     voice_changed_requested = Signal(str)
@@ -131,6 +133,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(500, 620)
 
         self._telemetry_expanded = False
+        self._zen_mode = False
+        self._session_turns = []  # List of (question, answer, action_chip)
+        self._current_turn_idx = -1
         self._raw_answer_text = ""
         self._raw_answer_text_was_streamed = False
         self._typewriter_full_text = ""
@@ -161,6 +166,7 @@ class MainWindow(QMainWindow):
         self._update_shortcut_badge()
         self.refresh_engine_mode_ui()
         self.update_state(self.controller.current_state, self.controller.status_message)
+        apply_dark_dwm_frame(self)
 
         # Performance metrics refresh timer (every 1 second)
         self.telemetry_timer = QTimer(self)
@@ -185,12 +191,8 @@ class MainWindow(QMainWindow):
         brand_box = QHBoxLayout()
         brand_box.setSpacing(10)
 
-        app_logo_badge = QLabel("✦")
-        app_logo_badge.setStyleSheet(f"""
-            font-size: 20px;
-            color: {COLOR_AURA_LAVENDER};
-            font-weight: 800;
-        """)
+        app_logo_badge = QLabel()
+        app_logo_badge.setPixmap(vector_icon("sparkles", COLOR_AURA_LAVENDER, 20).pixmap(20, 20))
         brand_box.addWidget(app_logo_badge)
 
         title_vbox = QVBoxLayout()
@@ -239,8 +241,31 @@ class MainWindow(QMainWindow):
             }}
         """
 
+        # Spotlight Bar circular button
+        self.btn_spotlight = QPushButton()
+        self.btn_spotlight.setIcon(vector_icon("sparkles", COLOR_AURA_LAVENDER, 16))
+        self.btn_spotlight.setFixedSize(34, 34)
+        self.btn_spotlight.setCursor(Qt.PointingHandCursor)
+        self.btn_spotlight.setToolTip("Open Floating Spotlight Bar (Ctrl+Shift+Space)")
+        self.btn_spotlight.setAccessibleName("Spotlight")
+        self.btn_spotlight.setStyleSheet(btn_circle_qss)
+        self.btn_spotlight.clicked.connect(self.open_spotlight_requested.emit)
+        tier1_bar.addWidget(self.btn_spotlight)
+
+        # Compact / Zen Mode Toggle circular button
+        self.btn_zen = QPushButton()
+        self.btn_zen.setIcon(vector_icon("zen", COLOR_TEXT_SECONDARY, 15))
+        self.btn_zen.setFixedSize(34, 34)
+        self.btn_zen.setCursor(Qt.PointingHandCursor)
+        self.btn_zen.setToolTip("Toggle Compact Zen Mode")
+        self.btn_zen.setAccessibleName("Zen Mode")
+        self.btn_zen.setStyleSheet(btn_circle_qss)
+        self.btn_zen.clicked.connect(self.toggle_zen_mode)
+        tier1_bar.addWidget(self.btn_zen)
+
         # History circular button
-        self.btn_history = QPushButton("🕒")
+        self.btn_history = QPushButton()
+        self.btn_history.setIcon(vector_icon("history", COLOR_TEXT_PRIMARY, 16))
         self.btn_history.setFixedSize(34, 34)
         self.btn_history.setCursor(Qt.PointingHandCursor)
         self.btn_history.setToolTip("Conversation History (Ctrl+H)")
@@ -250,7 +275,8 @@ class MainWindow(QMainWindow):
         tier1_bar.addWidget(self.btn_history)
 
         # Settings circular button
-        self.btn_settings = QPushButton("⚙")
+        self.btn_settings = QPushButton()
+        self.btn_settings.setIcon(vector_icon("settings", COLOR_TEXT_PRIMARY, 16))
         self.btn_settings.setFixedSize(34, 34)
         self.btn_settings.setCursor(Qt.PointingHandCursor)
         self.btn_settings.setToolTip("Hardware & AURA Settings (Ctrl+,)")
@@ -260,25 +286,12 @@ class MainWindow(QMainWindow):
         tier1_bar.addWidget(self.btn_settings)
 
         # Minimize to Tray circular button
-        self.btn_minimize = QPushButton("—")
+        self.btn_minimize = QPushButton()
+        self.btn_minimize.setIcon(vector_icon("minimize", COLOR_TEXT_SECONDARY, 15))
         self.btn_minimize.setFixedSize(34, 34)
         self.btn_minimize.setCursor(Qt.PointingHandCursor)
         self.btn_minimize.setToolTip("Minimize to System Tray (Esc / Ctrl+M)")
-        self.btn_minimize.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #161122;
-                color: {COLOR_TEXT_SECONDARY};
-                font-size: 13px;
-                font-weight: 700;
-                border-radius: 17px;
-                border: 1px solid rgba(184, 124, 248, 0.20);
-            }}
-            QPushButton:hover {{
-                background-color: #231A36;
-                color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.50);
-            }}
-        """)
+        self.btn_minimize.setStyleSheet(btn_circle_qss)
         self.btn_minimize.clicked.connect(self.hide)
         tier1_bar.addWidget(self.btn_minimize)
 
@@ -288,18 +301,21 @@ class MainWindow(QMainWindow):
         # 2. Tier 2: Assistant Control Strip (Voice Persona & New Topic)
         # =====================================================================
         tier2_container = QFrame()
+        tier2_container.setObjectName("Tier2Strip")
         tier2_container.setStyleSheet(f"""
-            QFrame {{
+            QFrame#Tier2Strip {{
                 background-color: #130F1F;
                 border-radius: 13px;
                 border: 1px solid rgba(184, 124, 248, 0.18);
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
             }}
         """)
         tier2_layout = QHBoxLayout(tier2_container)
         tier2_layout.setContentsMargins(10, 5, 10, 5)
         tier2_layout.setSpacing(10)
 
-        # Voice Persona Dropdown with Nationality Flags & Badges
+        # Voice Persona Dropdown with Crisp Vector Chevron
+        chevron_path = ensure_chevron_png("#9D95B5")
         self.combo_voice = QComboBox()
         self.combo_voice.setCursor(Qt.PointingHandCursor)
         self.combo_voice.setToolTip("Select Voice Persona & Accent directly from Front Panel")
@@ -320,14 +336,13 @@ class MainWindow(QMainWindow):
             }}
             QComboBox::drop-down {{
                 border: none;
-                width: 18px;
+                width: 22px;
             }}
             QComboBox::down-arrow {{
-                image: none;
-                border-left: 4px solid transparent;
-                border-right: 4px solid transparent;
-                border-top: 5px solid {COLOR_TEXT_SECONDARY};
-                margin-right: 6px;
+                image: url({chevron_path});
+                width: 12px;
+                height: 12px;
+                margin-right: 4px;
             }}
             QComboBox QAbstractItemView {{
                 background-color: #1B152B;
@@ -484,18 +499,26 @@ class MainWindow(QMainWindow):
             on_press=self._on_hero_press,
             on_release=self._on_hero_release
         )
+        self.hero_card.setObjectName("HeroCard")
         self.hero_card.setFixedHeight(152)
         self.hero_card.setStyleSheet(f"""
-            QFrame {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #181229, stop:1 #0E0A17);
+            QFrame#HeroCard {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1A142D, stop:1 #0F0B19);
                 border-radius: 20px;
-                border: 1px solid rgba(184, 124, 248, 0.24);
+                border: 1px solid rgba(184, 124, 248, 0.26);
+                border-top: 1px solid rgba(255, 255, 255, 0.12);
             }}
-            QFrame:hover {{
-                background: #1D1532;
+            QFrame#HeroCard:hover {{
+                background: #1F1736;
                 border: 1px solid {COLOR_AURA_VIOLET};
+                border-top: 1px solid rgba(255, 255, 255, 0.16);
             }}
         """)
+        self.hero_glow = QGraphicsDropShadowEffect(self.hero_card)
+        self.hero_glow.setBlurRadius(28)
+        self.hero_glow.setOffset(0, 4)
+        self.hero_glow.setColor(QColor(108, 56, 247, 70))
+        self.hero_card.setGraphicsEffect(self.hero_glow)
         hero_layout = QVBoxLayout(self.hero_card)
         hero_layout.setAlignment(Qt.AlignCenter)
         hero_layout.setContentsMargins(12, 10, 12, 10)
@@ -511,7 +534,7 @@ class MainWindow(QMainWindow):
 
         self.state_title_lbl = QLabel("Ready")
         self.state_title_lbl.setAlignment(Qt.AlignCenter)
-        self.state_title_lbl.setStyleSheet(f"font-size: 21px; font-weight: 700; color: {COLOR_AURA_LAVENDER};")
+        self.state_title_lbl.setStyleSheet(f"font-size: 21px; font-weight: 700; color: {COLOR_AURA_LAVENDER}; border: none; background: transparent;")
         hero_layout.addWidget(self.state_title_lbl)
 
         self.shortcut_hint_lbl = QLabel("[ Hold F8 or Click to Speak ]")
@@ -532,9 +555,13 @@ class MainWindow(QMainWindow):
         # =====================================================================
         # 4. Live Microphone Activity Audio Line
         # =====================================================================
-        meter_row = QHBoxLayout()
+        self.meter_row_widget = QWidget()
+        self.meter_row_widget.setStyleSheet("background: transparent;")
+        meter_row = QHBoxLayout(self.meter_row_widget)
+        meter_row.setContentsMargins(0, 0, 0, 0)
         meter_row.setSpacing(10)
-        self.mic_icon = QLabel("🎙️")
+        self.mic_icon = QLabel()
+        self.mic_icon.setPixmap(vector_icon("mic", COLOR_TEXT_SECONDARY, 14).pixmap(14, 14))
         meter_row.addWidget(self.mic_icon)
 
         self.mic_vu_bar = QProgressBar()
@@ -559,7 +586,7 @@ class MainWindow(QMainWindow):
         self.mic_status_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px; font-weight: 500; min-width: 50px;")
         meter_row.addWidget(self.mic_status_lbl)
 
-        main_layout.addLayout(meter_row)
+        main_layout.addWidget(self.meter_row_widget)
 
         # =====================================================================
         # 5. Transcription Cards: You Asked & AURA Answer
@@ -574,6 +601,7 @@ class MainWindow(QMainWindow):
                 background-color: {COLOR_BG_CARD_RGBA};
                 border-radius: 16px;
                 border: 1px solid rgba(184, 124, 248, 0.18);
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
             }}
         """)
         q_layout = QVBoxLayout(self.q_card)
@@ -581,11 +609,11 @@ class MainWindow(QMainWindow):
         q_layout.setSpacing(6)
 
         q_hdr = QLabel("YOU ASKED")
-        q_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_SECONDARY}; letter-spacing: 1.5px;")
+        q_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_SECONDARY}; letter-spacing: 1.5px; border: none; background: transparent;")
         q_layout.addWidget(q_hdr)
 
         self.q_text_lbl = QLabel("Hold shortcut key or click card to ask a question...")
-        self.q_text_lbl.setStyleSheet(f"font-size: 14px; color: {COLOR_TEXT_PRIMARY}; padding-top: 2px; line-height: 1.4;")
+        self.q_text_lbl.setStyleSheet(f"font-size: 14px; color: {COLOR_TEXT_PRIMARY}; padding-top: 2px; line-height: 1.4; border: none; background: transparent;")
         self.q_text_lbl.setWordWrap(True)
         self.q_text_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.q_text_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.MinimumExpanding)
@@ -597,12 +625,13 @@ class MainWindow(QMainWindow):
         self.a_card.setObjectName("AnswerCard")
         self.a_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.a_card.setMinimumHeight(120)
-        self.a_card.setMaximumHeight(230)
+        self.a_card.setMaximumHeight(240)
         self.a_card.setStyleSheet(f"""
             QFrame#AnswerCard {{
-                background-color: rgba(26, 20, 42, 0.85);
+                background-color: rgba(24, 18, 40, 0.88);
                 border-radius: 16px;
                 border: 1px solid rgba(184, 124, 248, 0.28);
+                border-top: 1px solid rgba(255, 255, 255, 0.10);
             }}
         """)
         a_layout = QVBoxLayout(self.a_card)
@@ -611,12 +640,43 @@ class MainWindow(QMainWindow):
 
         a_hdr_row = QHBoxLayout()
         a_hdr = QLabel("AURA")
-        a_hdr.setStyleSheet(f"font-size: 10px; font-weight: 800; color: {COLOR_AURA_LAVENDER}; letter-spacing: 2px;")
+        a_hdr.setStyleSheet(f"font-size: 10px; font-weight: 800; color: {COLOR_AURA_LAVENDER}; letter-spacing: 2px; border: none; background: transparent;")
         a_hdr_row.addWidget(a_hdr)
+
+        # Multi-turn history stepper inside current topic
+        nav_pill_qss = """
+            QPushButton {
+                background-color: #1C152D;
+                color: #9D95B5;
+                font-size: 10px;
+                font-weight: 700;
+                padding: 2px 7px;
+                border-radius: 7px;
+                border: 1px solid rgba(184, 124, 248, 0.22);
+            }
+            QPushButton:hover { color: #FFFFFF; border-color: rgba(184, 124, 248, 0.50); }
+        """
+        self.btn_prev_turn = QPushButton("‹")
+        self.btn_prev_turn.setToolTip("Previous turn in topic")
+        self.btn_prev_turn.setCursor(Qt.PointingHandCursor)
+        self.btn_prev_turn.setStyleSheet(nav_pill_qss)
+        self.btn_prev_turn.clicked.connect(lambda: self._step_session_turn(-1))
+        self.turn_nav_lbl = QLabel("1/1")
+        self.turn_nav_lbl.setStyleSheet(f"font-size: 10px; color: {COLOR_TEXT_SECONDARY}; border: none; background: transparent;")
+        self.btn_next_turn = QPushButton("›")
+        self.btn_next_turn.setToolTip("Next turn in topic")
+        self.btn_next_turn.setCursor(Qt.PointingHandCursor)
+        self.btn_next_turn.setStyleSheet(nav_pill_qss)
+        self.btn_next_turn.clicked.connect(lambda: self._step_session_turn(1))
+        for w in (self.btn_prev_turn, self.turn_nav_lbl, self.btn_next_turn):
+            w.hide()
+            a_hdr_row.addWidget(w)
+
         a_hdr_row.addStretch()
 
         # Audio Replay Button
-        self.btn_replay_answer = QPushButton("🔊 Replay")
+        self.btn_replay_answer = QPushButton(" Replay")
+        self.btn_replay_answer.setIcon(vector_icon("volume", COLOR_AURA_LAVENDER, 12))
         self.btn_replay_answer.setCursor(Qt.PointingHandCursor)
         self.btn_replay_answer.setToolTip("Replay voice answer aloud (Ctrl+R)")
         self.btn_replay_answer.setStyleSheet(f"""
@@ -639,48 +699,20 @@ class MainWindow(QMainWindow):
         a_hdr_row.addWidget(self.btn_replay_answer)
 
         # Copy Button
-        self.btn_copy_answer = QPushButton("Copy")
+        self.btn_copy_answer = QPushButton(" Copy")
+        self.btn_copy_answer.setIcon(vector_icon("copy", COLOR_TEXT_SECONDARY, 12))
         self.btn_copy_answer.setCursor(Qt.PointingHandCursor)
         self.btn_copy_answer.setToolTip("Copy answer text to clipboard")
-        self.btn_copy_answer.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #1C152D;
-                color: {COLOR_TEXT_SECONDARY};
-                font-size: 10px;
-                font-weight: 600;
-                padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.22);
-            }}
-            QPushButton:hover {{
-                background-color: #271E3E;
-                color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.40);
-            }}
-        """)
+        self.btn_copy_answer.setStyleSheet(self.btn_replay_answer.styleSheet())
         self.btn_copy_answer.clicked.connect(self._copy_answer_to_clipboard)
         a_hdr_row.addWidget(self.btn_copy_answer)
 
         # Paste Back / Replace Selection Button
-        self.btn_paste_answer = QPushButton("↳ Paste")
+        self.btn_paste_answer = QPushButton(" Paste")
+        self.btn_paste_answer.setIcon(vector_icon("paste", COLOR_TEXT_SECONDARY, 12))
         self.btn_paste_answer.setCursor(Qt.PointingHandCursor)
         self.btn_paste_answer.setToolTip("Copy answer and paste into the active window behind AURA")
-        self.btn_paste_answer.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #1C152D;
-                color: {COLOR_TEXT_SECONDARY};
-                font-size: 10px;
-                font-weight: 600;
-                padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.22);
-            }}
-            QPushButton:hover {{
-                background-color: rgba(108, 56, 247, 0.28);
-                color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.50);
-            }}
-        """)
+        self.btn_paste_answer.setStyleSheet(self.btn_replay_answer.styleSheet())
         self.btn_paste_answer.clicked.connect(self._paste_answer_to_selection)
         a_hdr_row.addWidget(self.btn_paste_answer)
         a_layout.addLayout(a_hdr_row)
@@ -718,6 +750,16 @@ class MainWindow(QMainWindow):
         self.a_text_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.a_scroll.setWidget(self.a_text_lbl)
         a_layout.addWidget(self.a_scroll, 1)
+
+        # Persistent inline action execution badge inside the reply card
+        self.action_chip_lbl = QLabel("")
+        self.action_chip_lbl.setStyleSheet(
+            "background-color: rgba(0, 230, 118, 0.14); color: #34D399; "
+            "font-size: 11px; font-weight: 600; padding: 3px 10px; "
+            "border-radius: 8px; border: 1px solid rgba(0, 230, 118, 0.32);"
+        )
+        self.action_chip_lbl.hide()
+        a_layout.addWidget(self.action_chip_lbl, 0, Qt.AlignLeft)
 
         # Inline Error Recovery CTA Row (visible when state is ERROR)
         self.error_cta_row = QWidget()
@@ -816,11 +858,13 @@ class MainWindow(QMainWindow):
         # 5.5 Silent / Quick Type-to-Ask Input Bar (Ctrl+T)
         # =====================================================================
         input_frame = QFrame()
+        input_frame.setObjectName("SilentInputFrame")
         input_frame.setStyleSheet("""
-            QFrame {
+            QFrame#SilentInputFrame {
                 background-color: #130F1F;
                 border-radius: 13px;
-                border: 1px solid rgba(184, 124, 248, 0.20);
+                border: 1px solid rgba(184, 124, 248, 0.22);
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
             }
         """)
         input_row = QHBoxLayout(input_frame)
@@ -841,18 +885,18 @@ class MainWindow(QMainWindow):
         self.text_input.returnPressed.connect(self._on_text_query_submit)
         input_row.addWidget(self.text_input, 1)
 
-        self.btn_text_voice_toggle = QPushButton("🔇")
+        self.btn_text_voice_toggle = QPushButton()
+        self.btn_text_voice_toggle.setIcon(vector_icon("volume_off", COLOR_AURA_LAVENDER, 14))
         self.btn_text_voice_toggle.setCheckable(True)
         self.btn_text_voice_toggle.setChecked(False)
         self.btn_text_voice_toggle.setFixedSize(28, 26)
         self.btn_text_voice_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_text_voice_toggle.setToolTip("Toggle Silent Answer (🔇) vs Spoken Voice (🔊) for typed queries")
+        self.btn_text_voice_toggle.setToolTip("Toggle Silent Answer vs Spoken Voice for typed queries")
         self.btn_text_voice_toggle.toggled.connect(self._on_text_voice_toggled)
         self.btn_text_voice_toggle.setStyleSheet("""
             QPushButton {
                 background-color: #1B152B;
                 color: #B87CF8;
-                font-size: 12px;
                 border-radius: 8px;
                 border: 1px solid rgba(184, 124, 248, 0.22);
             }
@@ -864,7 +908,8 @@ class MainWindow(QMainWindow):
         """)
         input_row.addWidget(self.btn_text_voice_toggle)
 
-        self.btn_send_text = QPushButton("➤")
+        self.btn_send_text = QPushButton()
+        self.btn_send_text.setIcon(vector_icon("send", "#FFFFFF", 14))
         self.btn_send_text.setFixedSize(30, 26)
         self.btn_send_text.setCursor(Qt.PointingHandCursor)
         self.btn_send_text.setToolTip("Send typed query (Enter)")
@@ -873,8 +918,6 @@ class MainWindow(QMainWindow):
             QPushButton {{
                 background-color: {COLOR_AURA_VIOLET};
                 color: #FFFFFF;
-                font-size: 12px;
-                font-weight: 700;
                 border-radius: 8px;
                 border: none;
             }}
@@ -925,7 +968,8 @@ class MainWindow(QMainWindow):
         bottom_bar.addStretch()
 
         # Modernized Frosted Rose Emergency Stop Capsule with [Esc] shortcut
-        self.btn_stop = QPushButton("■ Stop [Esc]")
+        self.btn_stop = QPushButton(" Stop [Esc]")
+        self.btn_stop.setIcon(vector_icon("stop", "#E860AC", 12))
         self.btn_stop.setCursor(Qt.PointingHandCursor)
         self.btn_stop.setToolTip("Instantly abort speech generation and active playback (Esc)")
         self.btn_stop.setStyleSheet("""
@@ -955,6 +999,23 @@ class MainWindow(QMainWindow):
         self.shortcut_esc.activated.connect(self.emergency_stop_requested.emit)
 
         main_layout.addLayout(bottom_bar)
+
+    def toggle_zen_mode(self):
+        """Collapse or restore secondary cards for compact docked Zen Mode."""
+        self._zen_mode = not self._zen_mode
+        show_full = not self._zen_mode
+        for widget_name in ("meter_row_widget", "q_card", "a_card", "quick_chips_row"):
+            w = getattr(self, widget_name, None)
+            if w is not None:
+                w.setVisible(show_full)
+        if hasattr(self, "btn_zen"):
+            self.btn_zen.setIcon(vector_icon("zen", COLOR_AURA_LAVENDER if self._zen_mode else COLOR_TEXT_SECONDARY, 15))
+        if self._zen_mode:
+            self.setMinimumSize(460, 340)
+            self.resize(self.width(), 360)
+        else:
+            self.setMinimumSize(500, 620)
+            self.resize(max(self.width(), 560), 700)
 
     def _toggle_telemetry_expansion(self):
         """Toggle between compact latency capsule and full diagnostic breakdown."""
@@ -999,7 +1060,18 @@ class MainWindow(QMainWindow):
 
         self.state_icon_lbl.setText(icon)
         self.state_title_lbl.setText(display_title)
-        self.state_title_lbl.setStyleSheet(f"font-size: 21px; font-weight: 700; color: {hero_color};")
+        self.state_title_lbl.setStyleSheet(f"font-size: 21px; font-weight: 700; color: {hero_color}; border: none; background: transparent;")
+
+        # Sync ambient glow behind HeroCard to current state hue
+        if hasattr(self, "hero_glow"):
+            glow_map = {
+                AssistantState.IDLE: QColor(108, 56, 247, 72),
+                AssistantState.LISTENING: QColor(255, 149, 117, 115),
+                AssistantState.PROCESSING: QColor(232, 96, 172, 115),
+                AssistantState.SPEAKING: QColor(162, 89, 255, 120),
+                AssistantState.ERROR: QColor(255, 82, 82, 110),
+            }
+            self.hero_glow.setColor(glow_map.get(actual_state, QColor(108, 56, 247, 72)))
 
         # Sync animated voice orb
         self.voice_orb.set_state(actual_state)
@@ -1078,8 +1150,11 @@ class MainWindow(QMainWindow):
 
     def set_question_text(self, text: str):
         if text:
+            if hasattr(self, "action_chip_lbl"):
+                self.action_chip_lbl.hide()
+                self.action_chip_lbl.setText("")
             self.q_text_lbl.setText(text)
-            self.q_text_lbl.setStyleSheet("font-size: 14px; color: #E5E5EA; font-style: normal; padding-top: 2px; line-height: 1.4;")
+            self.q_text_lbl.setStyleSheet("font-size: 14px; color: #E5E5EA; font-style: normal; padding-top: 2px; line-height: 1.4; border: none; background: transparent;")
             # When user speaks a new question during active turn, immediately clear prior answer
             if self.controller.current_state in (AssistantState.LISTENING, AssistantState.PROCESSING):
                 self._typewriter_timer.stop()
@@ -1092,8 +1167,24 @@ class MainWindow(QMainWindow):
             self.updateGeometry()
 
     def _format_rich_text(self, text: str) -> str:
-        """Format backticked code tokens, bold markdown, and line breaks into styled HTML."""
-        escaped = html.escape(text)
+        """Format fenced code blocks, inline code badges, bold markdown, and line breaks."""
+        code_blocks = []
+
+        def _extract_fence(match):
+            lang = html.escape((match.group(1) or "").strip())
+            body = html.escape(match.group(2).strip("\r\n"))
+            header = f'<div style="color:#9D95B5;font-size:10px;margin-bottom:4px;">{lang}</div>' if lang else ""
+            rendered = (
+                f'<div style="background-color:#0B0813;border:1px solid rgba(184,124,248,0.28);'
+                f'border-radius:8px;padding:8px 10px;margin:6px 0;font-family:Consolas,monospace;'
+                f'font-size:13px;color:#E9D5FF;white-space:pre-wrap;">{header}{body}</div>'
+            )
+            idx = len(code_blocks)
+            code_blocks.append(rendered)
+            return f"@@CODEBLOCK{idx}@@"
+
+        stashed = re.sub(r"```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```", _extract_fence, text)
+        escaped = html.escape(stashed)
         # Format inline `code` badges
         escaped = re.sub(
             r'`([^`]+)`',
@@ -1107,6 +1198,8 @@ class MainWindow(QMainWindow):
             escaped
         )
         escaped = escaped.replace("\n", "<br/>")
+        for idx, block_html in enumerate(code_blocks):
+            escaped = escaped.replace(f"@@CODEBLOCK{idx}@@", block_html)
         return escaped
 
     def set_answer_text(self, text: str):
@@ -1173,7 +1266,9 @@ class MainWindow(QMainWindow):
         self._scroll_answer_to_bottom()
 
     def _on_text_voice_toggled(self, checked: bool):
-        self.btn_text_voice_toggle.setText("🔊" if checked else "🔇")
+        self.btn_text_voice_toggle.setIcon(
+            vector_icon("volume" if checked else "volume_off", "#00E676" if checked else COLOR_AURA_LAVENDER, 14)
+        )
 
     def _on_text_query_submit(self):
         if not hasattr(self, "text_input"):
@@ -1261,10 +1356,46 @@ class MainWindow(QMainWindow):
             self.a_text_lbl.setTextFormat(Qt.PlainText)
             self.a_text_lbl.setText(partial)
 
+    def _update_turn_nav(self):
+        total = len(self._session_turns)
+        show_nav = total > 1
+        for w in (self.btn_prev_turn, self.turn_nav_lbl, self.btn_next_turn):
+            w.setVisible(show_nav)
+        if show_nav:
+            self.turn_nav_lbl.setText(f"{self._current_turn_idx + 1}/{total}")
+            self.btn_prev_turn.setEnabled(self._current_turn_idx > 0)
+            self.btn_next_turn.setEnabled(self._current_turn_idx < total - 1)
+
+    def _step_session_turn(self, delta: int):
+        if not self._session_turns:
+            return
+        new_idx = max(0, min(len(self._session_turns) - 1, self._current_turn_idx + delta))
+        if new_idx == self._current_turn_idx:
+            return
+        self._current_turn_idx = new_idx
+        q, a, act_chip = self._session_turns[new_idx]
+        self.q_text_lbl.setText(q)
+        self._raw_answer_text = a
+        self._typewriter_full_text = a
+        has_rich = "`" in a or "**" in a or "```" in a
+        if has_rich:
+            self.a_text_lbl.setTextFormat(Qt.RichText)
+            self.a_text_lbl.setText(self._format_rich_text(a))
+        else:
+            self.a_text_lbl.setTextFormat(Qt.PlainText)
+            self.a_text_lbl.setText(a)
+        if hasattr(self, "action_chip_lbl"):
+            if act_chip:
+                self.action_chip_lbl.setText(f"⚡ Executed: {act_chip}")
+                self.action_chip_lbl.show()
+            else:
+                self.action_chip_lbl.hide()
+        self._update_turn_nav()
+
     def _finish_typewriter(self):
         """Complete streaming and apply rich formatting."""
         self._typewriter_timer.stop()
-        has_rich = "`" in self._typewriter_full_text or "**" in self._typewriter_full_text
+        has_rich = "`" in self._typewriter_full_text or "**" in self._typewriter_full_text or "```" in self._typewriter_full_text
         if has_rich:
             formatted = self._format_rich_text(self._typewriter_full_text)
             self.a_text_lbl.setTextFormat(Qt.RichText)
@@ -1272,6 +1403,17 @@ class MainWindow(QMainWindow):
         else:
             self.a_text_lbl.setTextFormat(Qt.PlainText)
             self.a_text_lbl.setText(self._typewriter_full_text)
+
+        q_now = self.q_text_lbl.text().strip()
+        a_now = (self._typewriter_full_text or "").strip()
+        if a_now and a_now not in ("Thinking...", "...", "Answers will appear here concisely.") and not a_now.startswith("✦"):
+            act_txt = self.action_chip_lbl.text().replace("⚡ Executed: ", "") if (hasattr(self, "action_chip_lbl") and not self.action_chip_lbl.isHidden()) else ""
+            if not self._session_turns or self._session_turns[-1][0] != q_now or self._session_turns[-1][1] != a_now:
+                self._session_turns.append((q_now, a_now, act_txt))
+                if len(self._session_turns) > 20:
+                    self._session_turns = self._session_turns[-20:]
+            self._current_turn_idx = len(self._session_turns) - 1
+            self._update_turn_nav()
 
         self.a_text_lbl.adjustSize()
         self._scroll_answer_to_bottom()
@@ -1284,8 +1426,8 @@ class MainWindow(QMainWindow):
         if hasattr(self.controller, "replay_last_response"):
             success = self.controller.replay_last_response()
             if success:
-                self.btn_replay_answer.setText("🔊 Playing...")
-                QTimer.singleShot(2200, lambda: self.btn_replay_answer.setText("🔊 Replay"))
+                self.btn_replay_answer.setText(" Playing...")
+                QTimer.singleShot(2200, lambda: self.btn_replay_answer.setText(" Replay"))
         self.replay_answer_requested.emit()
 
     def _on_new_topic_clicked(self):
@@ -1295,8 +1437,14 @@ class MainWindow(QMainWindow):
     def reset_for_new_topic(self):
         """Reset question & answer cards and display fresh topic confirmation."""
         self._typewriter_timer.stop()
+        self._session_turns.clear()
+        self._current_turn_idx = -1
+        self._update_turn_nav()
+        if hasattr(self, "action_chip_lbl"):
+            self.action_chip_lbl.hide()
+            self.action_chip_lbl.setText("")
         self.btn_replay_answer.setEnabled(False)
-        self.btn_replay_answer.setText("🔊 Replay")
+        self.btn_replay_answer.setText(" Replay")
         self.q_text_lbl.setText("Hold your shortcut button and ask a question...")
         self.q_text_lbl.setStyleSheet("font-size: 14px; font-weight: 400; color: #86868B; line-height: 1.4;")
         self.q_card.adjustSize()
@@ -1344,7 +1492,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, self._reset_copy_btn)
 
     def _reset_copy_btn(self):
-        self.btn_copy_answer.setText("Copy")
+        self.btn_copy_answer.setText(" Copy")
         self.btn_copy_answer.setStyleSheet(f"""
             QPushButton {{
                 background-color: #1C152D;
@@ -1431,18 +1579,22 @@ class MainWindow(QMainWindow):
         self._sync_voice_mode_visibility(mode)
 
     def _update_shortcut_badge(self):
-        shortcut_name = settings_manager.get("shortcut.key_name", "F8")
-        if isinstance(shortcut_name, str) and shortcut_name.startswith("Key(0x"):
+        shortcut_name = str(settings_manager.get("shortcut.key_name", "F8") or "F8")
+        if shortcut_name.startswith("Key(") or shortcut_name.startswith("0x"):
             try:
                 from keyboard.key_detector import get_key_name
                 vk = settings_manager.get("shortcut.vk_code", 0)
+                if not vk:
+                    m = re.search(r"0x([0-9A-Fa-f]+)", shortcut_name)
+                    if m:
+                        vk = int(m.group(1), 16)
                 if vk:
                     shortcut_name = get_key_name(int(vk))
             except Exception:
                 pass
         mode = settings_manager.get("interaction_mode", "push_to_talk")
         action = "Hold" if mode == "push_to_talk" else "Press"
-        self.shortcut_hint_lbl.setText(f"[ {action} {shortcut_name} or Tap to Speak ]")
+        self.shortcut_hint_lbl.setText(f"{action}  {shortcut_name}  or Tap to Speak")
         self.shortcut_hint_lbl.setStyleSheet(f"""
             background-color: rgba(108, 56, 247, 0.16);
             color: {COLOR_AURA_LAVENDER};
@@ -1454,7 +1606,7 @@ class MainWindow(QMainWindow):
         """)
 
     def show_action_toast(self, action_text: str):
-        """Briefly display an emerald confirmation pill when an agentic desktop action runs."""
+        """Display an emerald confirmation pill in header and persist an inline chip inside AnswerCard."""
         if not action_text or not hasattr(self, "conn_pill"):
             return
         self._action_toast_active = True
@@ -1469,6 +1621,13 @@ class MainWindow(QMainWindow):
             border: 1px solid rgba(0, 230, 118, 0.45);
         """)
 
+        if hasattr(self, "action_chip_lbl"):
+            self.action_chip_lbl.setText(f"⚡ Executed: {action_text}")
+            self.action_chip_lbl.show()
+            if self._session_turns:
+                q_last, a_last, _ = self._session_turns[-1]
+                self._session_turns[-1] = (q_last, a_last, action_text)
+
         def _restore():
             self._action_toast_active = False
             self.update_state(self.controller.current_state, getattr(self.controller, "status_message", ""))
@@ -1476,21 +1635,21 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2200, _restore)
 
     def _refresh_telemetry(self):
-        """Update bottom latency and resource consumption capsule."""
+        """Update bottom product status pill (clean summary by default, full diagnostics on click)."""
         metrics = perf_monitor.get_system_metrics()
         latest = perf_monitor.get_latest_timings()
         is_local = (settings_manager.get("ai.engine_mode", "cloud") == "local")
         if is_local:
             try:
                 from ai.local_engine import local_engine
-                tier = getattr(local_engine, "_loaded_llm_tier", "") or ""
+                tier = getattr(local_engine, "_loaded_llm_tier", "") or "1.5B"
                 gpu = getattr(local_engine, "_active_gpu_name", "CPU") or "CPU"
-                short_gpu = "RTX GPU" if "nvidia" in gpu.lower() or "vulkan" in gpu.lower() else "CPU"
-                engine_tag = f"💻 {tier} · {short_gpu}" if tier else "💻 On-Device"
+                short_gpu = "RTX 5050 Vulkan" if "nvidia" in gpu.lower() or "vulkan" in gpu.lower() else "CPU"
+                engine_tag = f"● {tier} · {short_gpu}"
             except Exception:
-                engine_tag = "💻 On-Device"
+                engine_tag = "● Offline GPU Engine"
         else:
-            engine_tag = "☁️ Cloud"
+            engine_tag = "● Gemini Live Ready"
 
         lat_val = None
         if latest and latest.keyup_to_first_audible_ms > 0:
@@ -1502,8 +1661,8 @@ class MainWindow(QMainWindow):
                 f"{engine_tag}  •  Latency: {lat_display}  •  CPU: {metrics['cpu_percent']}%  •  RAM: {metrics['ram_mb']} MB"
             )
         else:
-            summary = f"⚡ {lat_val}" if lat_val else f"⚡ {engine_tag}"
-            self.telemetry_pill.setText(f"{summary}  •  CPU: {metrics['cpu_percent']}%  •  RAM: {metrics['ram_mb']} MB")
+            lat_suffix = f"  •  {lat_val}" if lat_val else ""
+            self.telemetry_pill.setText(f"{engine_tag}{lat_suffix}")
 
     def hideEvent(self, event):
         """Pause telemetry timer when window is hidden to achieve true 0.0% CPU (80/20 Optimization #2)."""
@@ -1513,8 +1672,9 @@ class MainWindow(QMainWindow):
             self.telemetry_timer.stop()
 
     def showEvent(self, event):
-        """Resume telemetry timer when window is displayed."""
+        """Apply Windows 11 DWM dark frame and resume telemetry timer when window is displayed."""
         super().showEvent(event)
+        apply_dark_dwm_frame(self)
         if hasattr(self, "telemetry_timer") and not self.telemetry_timer.isActive():
             logger.debug("MainWindow shown: resuming telemetry timer.")
             self._refresh_telemetry()

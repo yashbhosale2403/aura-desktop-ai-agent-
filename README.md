@@ -1,64 +1,170 @@
-# AURA — Voice Intelligence
+<div align="center">
 
-### Dual-Engine Windows AI Voice, Vision & Desktop Assistant
+<img src="app_icon.png" alt="AURA Logo" width="96" height="96" />
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-blue.svg)](https://microsoft.com/windows)
-[![Python](https://img.shields.io/badge/Python-3.11%2B%20%7C%203.14-blue.svg)](https://python.org)
-[![Cloud Engine](https://img.shields.io/badge/Cloud-Google%20Gemini%20Live%20API-orange.svg)](https://ai.google.dev)
-[![Offline Engine](https://img.shields.io/badge/Offline-Vulkan%20GPU%20Qwen2.5%20%2B%20VL-purple.svg)]()
+# AURA — Desktop AI Voice, Vision & Automation Agent
 
-**AURA** is a fast, modern Windows desktop AI assistant combining push-to-talk voice control, silent text input, live screen vision, and OS desktop automation. Hold one shortcut key (such as the Windows **Copilot Key** or **F8**) or type into the mini command bar to get instant spoken and written answers—online with **Gemini Live** or **100% offline** on your GPU.
+**A sleek, hardware-accelerated Windows AI assistant combining instant Push-to-Talk voice, translucent Spotlight search, live pixel screen vision, and 100% offline GPU execution.**
 
----
+[![AURA CI](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml/badge.svg)](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D4?style=flat-square&logo=windows)](https://microsoft.com/windows)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Cloud Engine](https://img.shields.io/badge/Cloud-Gemini%20Live%20API-6C38F7?style=flat-square)](https://ai.google.dev)
+[![Offline Engine](https://img.shields.io/badge/Offline-Vulkan%20GPU%20%2B%20Piper-B87CF8?style=flat-square)](https://github.com/ggerganov/llama.cpp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 
-## 🌟 Key Features
+[Features](#-key-features) • [Screenshots](#-screenshots) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Shortcuts & Prefixes](#-shortcuts--command-prefixes) • [Build](#-building-exe--installer) • [Security](#-security--privacy)
 
-- **Dual Engine Switch (`Model` Offline vs `API Key` Cloud):**
-  - **API Key (Cloud):** Real-time duplex audio streaming over WebSockets powered by **Google Gemini Live** (`gemini-2.5-flash-native-audio-latest`) with strict zero-RAM eviction of local models.
-  - **Model (100% Offline):** Runs locally on-device with **Vulkan GPU acceleration** (auto-selecting discrete GPUs like NVIDIA RTX), zero API key required, and zero external internet dependency.
-
-- **Offline GPU Intelligence, Pixel Vision & Tool Calling:**
-  - **Selectable Offline Brains:** `Auto (1.5B + 3B Vision)`, `Balanced 4B (Qwen3-4B)`, `Pro 7B (Qwen2.5-7B)`, `Vision 3B / 7B Pro (Qwen2.5-VL)`, `Standard (1.5B)`, and `Lite (0.5B)`.
-  - **True Screen Vision:** Combines **Qwen2.5-VL** multimodal pixel inspection with **Windows WinRT OCR** so AURA sees paused video frames, UI icons, errors, spreadsheets, and charts—plus a 45-second follow-up screenshot cache and automatic 1280px detail mode for small text.
-  - **Speech Recognition & Neural Voices:** Local `faster-whisper` (`base.en`, `small.en`, `distil-small.en`, `distil-medium.en`) with **Silero VAD** noise filtering and dynamic foreground-window priming, paired with local **Piper ONNX** neural voices (`Amy`, `Lessac`, `Ryan`, `Alan`).
-  - **Multi-Step Desktop Automation (`13` Tools):** Open folders/apps/URLs, search files, read `.pdf`/`.docx`/text documents (`read_document`), copy results to clipboard (`copy_to_clipboard`), read highlighted selection or clipboard, capture screenshots, set timers, adjust display brightness/theme/lock, and optional live web search (`web_search`).
-  - **Persistent Long-Term Memory:** SQLite FTS5 memory store (`%APPDATA%\AURA\aura_memory.db`) plus conversation topic history (`%APPDATA%\AURA\history.json`).
-
-- **Walkie-Talkie & Silent Input UX:**
-  - Hold-to-speak or toggle-to-talk with native **Copilot Key** / **F8** hardware hooks (`WH_KEYBOARD_LL`), instant speech interruption, and `Esc` emergency cancel.
-  - **Strict Zero-Listen Idle Guarantee:** Microphone buffers stay empty and dormant until push-to-talk is pressed.
-  - Floating non-activating overlay pill (`WS_EX_NOACTIVATE`), taskbar tray quick panel, and silent command input bar (`Ctrl+T`).
-
-- **Enterprise Security:**
-  - API keys are stored encrypted per user inside **Windows Credential Manager (DPAPI / WinVault)** under `AURA`.
-  - Automated log scrubbing masks credentials cleanly in `%LOCALAPPDATA%\AURA\logs\aura.log`.
+</div>
 
 ---
 
-## 🛠️ Building Standalone Executable & Installer
+## ✨ Key Features
 
-### 1. Build Standalone PyInstaller Executable
+* **Instant Launch Splash & Native Windows Integration:** Opens an animated obsidian/violet [`SplashWindow`](ui/splash_window.py) tracking real subsystem initialization milestones before handing off smoothly into the dashboard. Styled with Windows 11 dark DWM caption chrome, rounded corners, and pure `QPainter` vector iconography.
+* **Dual-Engine AI Architecture (`API Key` Cloud vs `Model` Offline):**
+  * **Cloud Mode (Google Gemini Live):** Real-time duplex WebSocket audio & streaming text via `gemini-2.5-flash-native-audio-latest`, with full local-model VRAM/RAM eviction on switch.
+  * **100% Offline Mode (Vulkan GPU):** Zero-API-key local inference powered by `llama-cpp-python` (Vulkan GPU auto-offload), `faster-whisper` speech recognition with Silero VAD, and **Piper ONNX** neural voices (`Amy`, `Lessac`, `Ryan`, `Alan`).
+* **Multimodal Screen Vision & Offline OCR:** Inspects active application windows using **Qwen2.5-VL** paired with **Windows WinRT OCR** (`Windows.Media.Ocr`) and 1280px detail capture, complete with a 45-second follow-up screenshot cache.
+* **Translucent Global Spotlight (`Ctrl+Shift+Space`):** Top-center quick command bar (`@screen`, `@note`, `@macro`, `@doc`) with Markdown/code highlighting, speak button, and one-click copy or expand to main view.
+* **Walkie-Talkie Hardware Hooks & Zero-Listen Idle:** Direct Win32 low-level keyboard hook + hardware polling layer supporting **Copilot Key (F23)**, **F8**, **Num /**, or any custom shortcut—with **strict zero-listen idle** (microphone stream dormant until triggered) plus optional opt-in `'Hey AURA'` wake-word mode.
+* **16 Desktop Tools & Persistent Memory:** Launch apps/folders/URLs, search files, extract text from `.pdf`/`.docx`/Markdown files, rewrite selected text in place (`replace_selection`), save timestamped notes, run custom multi-step voice macros, set reminders, control volume/brightness/media/window snapping, and query long-term SQLite FTS5 memory (`%APPDATA%\AURA\aura_memory.db`).
+
+---
+
+## 📸 Screenshots
+
+| Main Dashboard | Spotlight Overlay | Instant Launch Splash |
+| :---: | :---: | :---: |
+| ![AURA Main](docs/screenshots/aura_main.png) | ![AURA Spotlight](docs/screenshots/aura_spotlight.png) | ![AURA Splash](docs/screenshots/aura_splash.png) |
+
+| Dual-Engine Settings | Conversation History |
+| :---: | :---: |
+| ![AURA Settings](docs/screenshots/aura_settings.png) | ![AURA History](docs/screenshots/aura_history.png) |
+
+---
+
+## 🧠 Architecture
+
+```mermaid
+flowchart LR
+    Input["Voice PTT (Num / · F8 · Copilot) / Spotlight / Silent Input"] --> Ctrl["PushToTalkController"]
+    Ctrl -->|Cloud Mode| Cloud["Gemini Live WebSocket Session"]
+    Ctrl -->|Offline Mode| Local["LocalEngine (Faster-Whisper + Qwen LLM/VL + Piper TTS)"]
+    Cloud & Local -->|Tool Calls| Tools["16 OS & Desktop Actions + Macro Engine"]
+    Cloud & Local -->|Context| Mem["SQLite FTS5 Memory + Topic History"]
+    Ctrl --> UI["PySide6 Studio UI (Dashboard · Spotlight · Tray · Floating Pill)"]
+```
+
+### Offline Model Tiers
+
+| Profile | Primary Brain | Best For |
+| :--- | :--- | :--- |
+| **Auto (Smart Router)** | `Qwen2.5-1.5B` + `Qwen2.5-VL-3B` | Automatic text + vision routing |
+| **Balanced (4B)** | `Qwen3-4B` | Everyday local reasoning & tool use |
+| **Pro (7B)** | `Qwen2.5-7B` | Deep coding, summaries & multi-step agents |
+| **Vision 3B / 7B Pro** | `Qwen2.5-VL-3B` / `7B` | Pixel-accurate UI, charts & screenshots |
+| **Lite (0.5B)** | `Qwen2.5-0.5B` | Instant responses on low-VRAM laptops |
+
+---
+
+## ⚡ Shortcuts & Command Prefixes
+
+| Shortcut / Prefix | Action |
+| :--- | :--- |
+| **`F8` / `Copilot Key` / Custom** | Hold-to-speak (Push-to-Talk) or Toggle-to-Talk |
+| **`Ctrl + Shift + Space`** | Summon or hide the floating **Spotlight** bar |
+| **`Ctrl + T`** | Focus the main silent text input bar |
+| **`Ctrl + H`** | Open searchable **Conversation History** |
+| **`Esc`** | Emergency-stop playback / close active popup |
+| **`@screen`** | Analyze the active application window or visible screen |
+| **`@note`** | Save a persistent Markdown note & long-term memory entry |
+| **`@macro`** | Run a multi-step custom voice routine |
+| **`@doc`** | Search and read local `.pdf`, `.docx`, `.txt`, or `.md` files |
+
+---
+
+## 🚀 Quick Start
+
+### Option A: Windows Installer (Recommended)
+Download `AURA-Setup-v2.0.0.exe` from **Releases** and run it (per-user install, no Administrator privileges required).
+
+### Option B: Run From Source (Windows 10 / 11, Python 3.11+)
+
 ```powershell
+# 1. Clone the repository
+git clone https://github.com/yashbhosale2403/aura-desktop-ai-agent-.git
+cd aura-desktop-ai-agent-
+
+# 2. Create & activate a virtual environment
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Launch AURA
+python main.py
+```
+
+* To use **Cloud Mode**, open **Settings → Intelligence** and paste your **Google Gemini API Key** (encrypted via Windows DPAPI Credential Manager) or copy `.env.example` to `.env` for local development.
+* To run **100% Offline**, toggle **Model** in the top switch and download your preferred model tier in **Settings → Intelligence → Manage Offline Models**.
+
+---
+
+## 📦 Building EXE & Installer
+
+```powershell
+# 1. Build standalone PyInstaller bundle -> dist\AURA\AURA.exe
 python installer/build_exe.py
-```
-Outputs the standalone bundle at:
-```text
-dist\AURA\AURA.exe
-```
 
-### 2. Compile Inno Setup Windows Installer
-Requires [Inno Setup 6](https://jrsoftware.org/isdl.php):
-```powershell
+# 2. Compile per-user Inno Setup installer -> installer\Output\AURA-Setup-v2.0.0.exe
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\installer.iss
-```
-Outputs the per-user Windows installer at:
-```text
-installer\Output\AURA-Setup-v2.0.0.exe
 ```
 
 ---
 
 ## 🧪 Running Tests
+
+Set `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before running the suite:
+
 ```powershell
-$env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; pytest
+$env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; pytest -v
 ```
+
+---
+
+## 🗂️ Project Structure
+
+```text
+├── ai/                  # Gemini Live session, Vulkan LocalEngine, 16 system actions, macros
+├── app/                 # PTTApplication coordinator, single-instance IPC, power lifecycle
+├── assets/              # Bundled voice preview WAV samples
+├── audio/               # WASAPI playback, warm mic pre-roll, Silero/energy VAD, chimes, speed
+├── controllers/         # PushToTalkController state machine & interruption handling
+├── diagnostics/         # Rotating %LOCALAPPDATA%\AURA\logs\aura.log + API-key redaction
+├── docs/screenshots/    # Rendered UI screenshots for documentation
+├── history/             # Topic history manager + SQLite FTS5 long-term memory store
+├── installer/           # PyInstaller builder (build_exe.py) & Inno Setup script (installer.iss)
+├── keyboard/            # Low-level WH_KEYBOARD_LL + Win32 hardware key polling & watchdog
+├── security/            # Windows Credential Manager (DPAPI) secret storage
+├── settings/            # Atomic JSON settings & database layer
+├── tests/               # Pytest unit, controller, engine & PySide6 UI suites
+├── ui/                  # Dashboard, Splash, Spotlight, Settings, History, Tray & ui_kit
+└── main.py              # Fast staged entrypoint with instant splash progress
+```
+
+---
+
+## 🔒 Security & Privacy
+
+* **Windows DPAPI Encryption:** API keys are stored encrypted inside Windows Credential Manager under `AURA`—never written in plaintext config files.
+* **Strict Zero-Listen Idle:** Microphone capture stays completely closed when idle (wake-word detection is off by default).
+* **Log Scrubbing:** `SensitiveDataFilter` automatically redacts API keys and tokens from `%LOCALAPPDATA%\AURA\logs\aura.log`.
+* See [`SECURITY.md`](SECURITY.md) for reporting vulnerabilities and privacy guarantees.
+
+---
+
+## 📄 License
+
+Distributed under the MIT License. See [`LICENSE`](LICENSE) for details.
