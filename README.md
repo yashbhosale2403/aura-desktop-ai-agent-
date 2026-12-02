@@ -101,7 +101,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # 3. Install dependencies
-pip install -r requirements.txt
+pip install -r requirements-desktop.txt
 
 # 4. Launch AURA
 python main.py
