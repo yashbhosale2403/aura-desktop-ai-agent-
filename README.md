@@ -168,6 +168,26 @@ $env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; pytest -v
 
 ---
 
+## ☁️ AURA Cloud Workspace (Google Cloud Run Companion)
+
+In addition to the Windows desktop application, AURA includes a stateless, Linux-containerized **FastAPI + Gemini Web Workspace** inside [`cloudrun/`](cloudrun/) (developed on branch `cloudrun-aura-web`) for browser-based productivity across desktop and mobile:
+
+* **Gemini Multimodal & Context-to-Action:** Natural-language chat, `@debug` / `@code` / `@docs` / `@plan` / `@note` / `@screen` / `@doc` quick commands, `Ctrl+K` Command Palette, clipboard screenshot paste (`Ctrl+V`), PDF/DOCX/TXT/MD document extraction, and 5 reusable multi-step workflows.
+* **Production Cloud Run Hardening:** Non-root Python 3.12 container bound to `0.0.0.0:$PORT`, `/healthz` readiness probe, Secret Manager credential resolution, magic-byte file upload validation, per-IP sliding-window rate limits, and optional `AURA_ACCESS_TOKEN` gate.
+* **Documentation & Guides:**
+  * [`cloudrun/docs/ARCHITECTURE.md`](cloudrun/docs/ARCHITECTURE.md) — Desktop-to-Cloud audit & system architecture
+  * [`cloudrun/docs/DEPLOYMENT.md`](cloudrun/docs/DEPLOYMENT.md) — Cloud Build, Secret Manager & `asia-south1` deploy guide
+  * [`cloudrun/docs/API.md`](cloudrun/docs/API.md) & [`cloudrun/docs/SECURITY.md`](cloudrun/docs/SECURITY.md) — HTTP endpoints, threat controls & known limitations
+  * [`cloudrun/docs/EVALUATION.md`](cloudrun/docs/EVALUATION.md) — Live Gemini interaction-overhead benchmark
+
+```powershell
+# Run Cloud Run companion locally (port 8080)
+$env:AURA_ENV="development"; $env:ALLOW_UNAUTHENTICATED_DEMO="true"; $env:GEMINI_API_KEY="your_key"
+uvicorn cloudrun.app.main:app --host 0.0.0.0 --port 8080
+```
+
+---
+
 ## 📄 License
 
 Distributed under the MIT License. See [`LICENSE`](LICENSE) for details.

@@ -1,0 +1,322 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  background-color: var(--bg-void);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: auto;
+  overflow-x: clip;
+}
+
+html.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+html.lenis-stopped {
+  overflow: hidden;
+}
+
+body {
+  background-color: var(--bg-void);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.7;
+  overflow-x: clip;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid var(--violet-soft);
+  outline-offset: 3px;
+}
+
+.aura-container {
+  width: var(--container-w);
+  max-width: var(--container-max);
+  margin-inline: auto;
+}
+
+/* Band alternation matching editorial high-contrast rhythm */
+.band-void {
+  background-color: var(--bg-void);
+  position: relative;
+}
+
+.band-elevated {
+  background-color: var(--bg-elevated);
+  position: relative;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* Typographic primitives */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-eyebrow);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--violet-soft);
+  line-height: 1.3;
+}
+
+.eyebrow::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--violet-bright);
+  flex-shrink: 0;
+}
+
+.display-hero {
+  font-family: var(--font-display);
+  font-size: var(--text-hero);
+  font-weight: 400;
+  line-height: 0.94;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+}
+
+.display-h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-h2);
+  font-weight: 400;
+  line-height: 0.98;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+}
+
+.display-h3 {
+  font-family: var(--font-display);
+  font-size: var(--text-h3);
+  font-weight: 400;
+  line-height: 1.05;
+  color: var(--ink-primary);
+}
+
+.editorial-lead {
+  font-family: var(--font-sans);
+  font-size: var(--text-lead);
+  font-weight: 300;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+}
+
+.body-editorial {
+  font-family: var(--font-sans);
+  font-size: var(--text-body-lg);
+  font-weight: 400;
+  line-height: 1.75;
+  color: var(--ink-secondary);
+}
+
+.legend-caption {
+  font-family: var(--font-sans);
+  font-size: var(--text-legend);
+  line-height: 1.45;
+  color: var(--ink-muted);
+  margin-top: 10px;
+}
+
+.mono-tag {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+/* Split-line mask reveal container */
+.split-line-mask {
+  overflow: hidden;
+  display: block;
+}
+
+.split-line-inner {
+  display: block;
+  will-change: transform, clip-path, opacity;
+}
+
+/* Architectural Sweep Pill Buttons (modeled after DBW UiButton) */
+.pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.92rem 1.75rem;
+  border-radius: 110px;
+  font-size: var(--text-cta);
+  font-weight: 500;
+  line-height: 1.1;
+  overflow: hidden;
+  transition: color 0.4s var(--ease-editorial), border-color 0.4s var(--ease-editorial),
+    transform 0.35s var(--ease-editorial);
+  isolation: isolate;
+  white-space: nowrap;
+}
+
+.pill-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform: translateY(102%);
+  transition: transform 0.45s var(--ease-editorial);
+  z-index: -1;
+}
+
+.pill-btn:hover::before,
+.pill-btn:focus-visible::before {
+  transform: translateY(0%);
+}
+
+.pill-btn--primary {
+  background-color: var(--violet-electric);
+  color: #ffffff;
+  border: 1px solid var(--violet-electric);
+}
+
+.pill-btn--primary::before {
+  background-color: var(--ink-primary);
+}
+
+.pill-btn--primary:hover,
+.pill-btn--primary:focus-visible {
+  color: var(--bg-void);
+  border-color: var(--ink-primary);
+}
+
+.pill-btn--outline {
+  background-color: transparent;
+  color: var(--ink-primary);
+  border: 1px solid var(--hairline-strong);
+}
+
+.pill-btn--outline::before {
+  background-color: var(--ink-primary);
+}
+
+.pill-btn--outline:hover,
+.pill-btn--outline:focus-visible {
+  color: var(--bg-void);
+  border-color: var(--ink-primary);
+}
+
+.pill-btn__arrow {
+  display: inline-flex;
+  transition: transform 0.35s var(--ease-editorial);
+}
+
+.pill-btn:hover .pill-btn__arrow {
+  transform: translateX(4px);
+}
+
+/* DBW-style hairline underline link */
+.link-sweep {
+  position: relative;
+  display: inline-block;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0% 100%;
+  background-repeat: no-repeat;
+  background-size: 0% 1px;
+  transition: background-size 0.55s var(--ease-editorial), color 0.3s ease;
+  padding-bottom: 2px;
+}
+
+.link-sweep:hover,
+.link-sweep:focus-visible {
+  background-size: 100% 1px;
+  color: var(--violet-soft);
+}
+
+/* Subtle dot-grid architectural surface texture */
+.obsidian-grid-overlay {
+  background-image: radial-gradient(rgba(196, 155, 255, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Marquee keyframes */
+@keyframes aura-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: aura-marquee 34s linear infinite;
+}
+
+.marquee-track--slow {
+  animation-duration: 46s;
+}
+
+.marquee-wrapper:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-void);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(168, 85, 247, 0.35);
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .marquee-track {
+    animation: none !important;
+  }
+
+  .pill-btn::before,
+  .pill-btn__arrow,
+  .link-sweep {
+    transition: none !important;
+  }
+}
