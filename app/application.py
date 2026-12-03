@@ -45,6 +45,7 @@ class PTTApplication(QObject):
     answer_signal = Signal(str)
     answer_stream_signal = Signal(str)
     action_toast_signal = Signal(str)
+    task_progress_signal = Signal(int, str, bool)
     timer_request_signal = Signal(float, str)
     spotlight_toggle_signal = Signal()
     wake_trigger_signal = Signal()
@@ -185,6 +186,7 @@ class PTTApplication(QObject):
         self.answer_signal.connect(self.main_window.set_answer_text)
         self.answer_stream_signal.connect(self.main_window.stream_answer_text)
         self.action_toast_signal.connect(self.main_window.show_action_toast)
+        self.task_progress_signal.connect(self.main_window.show_task_progress)
         self.timer_request_signal.connect(self._schedule_qt_timer)
         self.spotlight_toggle_signal.connect(self.spotlight_overlay.toggle_spotlight)
         self.wake_trigger_signal.connect(self._on_wake_word_triggered)
@@ -192,6 +194,7 @@ class PTTApplication(QObject):
         try:
             from ai.system_actions import action_dispatcher
             action_dispatcher.add_action_listener(lambda msg: self.action_toast_signal.emit(msg))
+            action_dispatcher.add_progress_listener(lambda pct, msg: self.task_progress_signal.emit(pct, msg, False))
             action_dispatcher.set_timer_handler(lambda sec, lbl: self.timer_request_signal.emit(sec, lbl))
         except Exception:
             pass
@@ -258,7 +261,8 @@ class PTTApplication(QObject):
             try:
                 from ai.local_engine import local_engine
                 local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
+                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
                 )
             except Exception as e:
                 logger.debug("Pre-warm skip: %s", e)
@@ -524,7 +528,8 @@ class PTTApplication(QObject):
             try:
                 from ai.local_engine import local_engine
                 local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
+                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
                 )
             except Exception as e:
                 logger.debug("Pre-warm note: %s", e)
@@ -551,7 +556,8 @@ class PTTApplication(QObject):
             try:
                 from ai.local_engine import local_engine
                 local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local"
+                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
+                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
                 )
             except Exception as e:
                 logger.debug("Pre-warm note: %s", e)
@@ -562,6 +568,8 @@ class PTTApplication(QObject):
             self.tray_quick_panel.refresh_engine_mode()
         else:
             # Cloud mode (API Key)
+            if hasattr(self, "main_window") and self.main_window:
+                self.main_window.hide_task_progress()
             if not self.cred_manager.is_api_key_configured():
                 logger.warning("Switch to Cloud requested, but API Key is missing. Opening settings.")
                 self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
@@ -722,7 +730,19 @@ class PTTApplication(QObject):
             return
         self._is_shutting_down = True
         logger.info("Shutting down AURA Application...")
+        closing_splash = None
         try:
+            was_visible = bool(getattr(self, "main_window", None) and self.main_window.isVisible())
+            if was_visible:
+                try:
+                    from ui.splash_window import SplashWindow
+                    closing_splash = SplashWindow()
+                    closing_splash.headline_lbl.setText("Shutting down AURA...")
+                    closing_splash.show_centered()
+                    closing_splash.set_progress(35, "Saving settings & closing audio streams...")
+                except Exception:
+                    closing_splash = None
+
             # 1. Immediately hide tray icon
             if hasattr(self, "tray_manager") and self.tray_manager:
                 try:
@@ -754,6 +774,9 @@ class PTTApplication(QObject):
             if hasattr(self, "main_window") and self.main_window:
                 self.main_window.close()
 
+            if closing_splash is not None:
+                closing_splash.set_progress(72, "Stopping hotkeys & unloading AI sessions...")
+
             # 4. Stop active timers, hardware, and background listeners
             for t in list(getattr(self, "_active_timers", [])):
                 try:
@@ -783,10 +806,19 @@ class PTTApplication(QObject):
             except Exception:
                 pass
 
+            if closing_splash is not None:
+                closing_splash.set_progress(100, "Goodbye")
+                closing_splash.close()
+
             # 5. Release single-instance mutex
             if hasattr(self, "guard") and self.guard:
                 self.guard.release()
         except Exception as e:
             logger.error("Error during teardown: %s", e)
         finally:
+            if closing_splash is not None:
+                try:
+                    closing_splash.close()
+                except Exception:
+                    pass
             self.qapp.quit()

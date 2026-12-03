@@ -4,6 +4,7 @@ Manages an isolated asyncio background thread, handles network drop recovery,
 credential updates, model/voice configuration changes, and thread-safe dispatch.
 """
 
+import time
 import asyncio
 import threading
 import logging
@@ -36,6 +37,7 @@ class GeminiSessionManager:
         self._running = False
         self._state = "DISCONNECTED"
         self._turn_sequence_id: int = 0
+        self._ready_event = threading.Event()
 
     def start(self) -> bool:
         """Start the background asyncio thread and connect to Gemini Live."""
@@ -148,17 +150,49 @@ class GeminiSessionManager:
         return tid
 
     def enable_response_acceptance(self):
-        """Allow response controller and live session to accept model output chunks immediately upon key-up."""
+        """Allow response controller and live session to accept model output chunks in strict FIFO loop order."""
         tid = self._turn_sequence_id
         self.response_controller.enable_response_acceptance(tid)
-        if self._live_session:
+        if self._live_session and self._loop and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._live_session.enable_response_acceptance, tid)
+        elif self._live_session:
             self._live_session.enable_response_acceptance(tid)
 
     def is_ready(self) -> bool:
         """Check if WebSocket is connected and ready to accept audio."""
         return self._state == "CONNECTED" and self._live_session is not None and self._live_session._is_connected
 
+    def wait_until_ready(self, timeout_sec: float = 5.0) -> bool:
+        """Wake or start Gemini Live if needed and block until CONNECTED or timeout."""
+        if self.is_ready():
+            return True
+        if not self.credential_manager.is_api_key_configured():
+            return False
+        if not self._running:
+            self.start()
+        else:
+            self.wake_session()
+        deadline = time.monotonic() + max(0.2, float(timeout_sec))
+        while time.monotonic() < deadline:
+            if self.is_ready():
+                return True
+            if self._state == "ERROR":
+                return False
+            self._ready_event.wait(timeout=min(0.25, max(0.05, deadline - time.monotonic())))
+        return self.is_ready()
+
     def _set_state(self, state: str, detail: str = ""):
+        if state == "CONNECTED":
+            self._ready_event.set()
+        elif state != "TOOL_ACTIVE":
+            self._ready_event.clear()
+        if state == "TOOL_ACTIVE":
+            if self.on_connection_state_changed:
+                try:
+                    self.on_connection_state_changed(state, detail)
+                except Exception:
+                    pass
+            return
         self._state = state
         logger.info("Session Manager State -> %s (%s)", state, detail)
         if self.on_connection_state_changed:

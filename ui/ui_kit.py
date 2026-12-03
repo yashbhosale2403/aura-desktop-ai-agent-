@@ -245,3 +245,131 @@ class ToggleSwitch(QCheckBox):
             p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self.text())
 
         p.end()
+
+
+# =============================================================================
+# Windows 10/11 Taskbar Progress & Overlay Badge (ITaskbarList3 via ctypes COM)
+# =============================================================================
+class WindowsTaskbarController:
+    """
+    Lightweight pure-ctypes COM wrapper around Windows ITaskbarList3 to render
+    taskbar button progress bars and status dot overlays without PySide6 QtWinExtras.
+    """
+
+    TBPF_NOPROGRESS = 0x0
+    TBPF_INDETERMINATE = 0x1
+    TBPF_NORMAL = 0x2
+    TBPF_ERROR = 0x4
+    TBPF_PAUSED = 0x8
+
+    def __init__(self, widget: Optional[QWidget] = None):
+        self._widget = widget
+        self._taskbar_ptr = None
+        self._init_done = False
+
+    def attach(self, widget: QWidget) -> None:
+        self._widget = widget
+
+    def _ensure_com(self) -> bool:
+        if self._init_done:
+            return self._taskbar_ptr is not None
+        self._init_done = True
+        if sys.platform != "win32":
+            return False
+        try:
+            ole32 = ctypes.windll.ole32
+            ole32.CoInitialize(None)
+
+            class GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", ctypes.c_uint32),
+                    ("Data2", ctypes.c_uint16),
+                    ("Data3", ctypes.c_uint16),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            # CLSID_TaskbarList = {56FDF344-FD6D-11d0-958A-006097C9A090}
+            clsid = GUID(0x56FDF344, 0xFD6D, 0x11D0, (ctypes.c_ubyte * 8)(0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90))
+            # IID_ITaskbarList3 = {EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}
+            iid = GUID(0xEA1AFB91, 0x9E28, 0x4B86, (ctypes.c_ubyte * 8)(0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF))
+
+            ptr = ctypes.c_void_p()
+            hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(ptr))
+            if hr != 0 or not ptr.value:
+                return False
+
+            # vtable[3] = HrInit()
+            vtable = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p)).contents, ctypes.POINTER(ctypes.c_void_p))
+            hr_init = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[3])
+            if hr_init(ptr) != 0:
+                return False
+
+            self._taskbar_ptr = ptr
+            return True
+        except Exception:
+            self._taskbar_ptr = None
+            return False
+
+    def _hwnd(self) -> int:
+        if self._widget is None:
+            return 0
+        try:
+            if not self._widget.isVisible():
+                return 0
+            return int(self._widget.winId())
+        except Exception:
+            return 0
+
+    def set_progress(self, value: int, maximum: int = 100, state: int = TBPF_NORMAL) -> None:
+        hwnd = self._hwnd()
+        if not hwnd or not self._ensure_com():
+            return
+        try:
+            ptr = self._taskbar_ptr
+            vtable = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p)).contents, ctypes.POINTER(ctypes.c_void_p))
+            # vtable[9] = SetProgressValue(hwnd, ullCompleted, ullTotal)
+            set_val = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)(vtable[9])
+            # vtable[10] = SetProgressState(hwnd, tbpFlags)
+            set_state = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(vtable[10])
+            set_state(ptr, hwnd, int(state))
+            if state not in (self.TBPF_NOPROGRESS, self.TBPF_INDETERMINATE):
+                set_val(ptr, hwnd, max(0, int(value)), max(1, int(maximum)))
+        except Exception:
+            pass
+
+    def clear_progress(self) -> None:
+        self.set_progress(0, 100, self.TBPF_NOPROGRESS)
+
+    def set_badge_color(self, hex_color: Optional[str], description: str = "") -> None:
+        """Draw a crisp 16x16 taskbar status overlay badge or clear it when None."""
+        hwnd = self._hwnd()
+        if not hwnd or not self._ensure_com():
+            return
+        try:
+            ptr = self._taskbar_ptr
+            vtable = ctypes.cast(ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p)).contents, ctypes.POINTER(ctypes.c_void_p))
+            # vtable[18] = SetOverlayIcon(hwnd, hIcon, pszDescription)
+            set_overlay = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p)(vtable[18])
+            if not hex_color:
+                set_overlay(ptr, hwnd, None, "")
+                return
+
+            from PySide6.QtGui import QImage
+            pm = QPixmap(16, 16)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(QPen(QColor("#0D0B14"), 2.0))
+            p.setBrush(QColor(hex_color))
+            p.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0))
+            p.end()
+            hicon = pm.toImage().convertToFormat(QImage.Format_ARGB32).toHICON() if hasattr(QImage, "toHICON") else 0
+            if hicon:
+                set_overlay(ptr, hwnd, hicon, description)
+                try:
+                    ctypes.windll.user32.DestroyIcon(hicon)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+

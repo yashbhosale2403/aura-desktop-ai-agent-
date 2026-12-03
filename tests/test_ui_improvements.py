@@ -419,5 +419,83 @@ def test_splash_window_real_progress(qapp):
         splash.close()
 
 
+def test_seven_responsiveness_upgrades(qapp):
+    """Verify Win32PreSplash, taskbar COM helper, offline/doc progress, thinking shimmer, Dynamic Island & fade."""
+    from ui.win32_presplash import Win32PreSplash
+    from ui.ui_kit import WindowsTaskbarController
+    from ui.main_window import MainWindow
+    from ui.status_indicator import FloatingStatusIndicator
+    from ui.history_dialog import HistoryDialog
+    from ai.system_actions import action_dispatcher
+    from controllers.push_to_talk import AssistantState
+
+    # 1. Native Win32 Pre-Splash lifecycle (skip heavy pump in headless; ensure API safe)
+    pre = Win32PreSplash("AURA", "AURA is launching...")
+    pre.close()  # Safe no-op when not started
+
+    # 2 & 3 & 5 & 7: MainWindow inline progress, thinking shimmer, taskbar, fade
+    mock_controller = MagicMock()
+    mock_controller.current_state = AssistantState.IDLE
+    mock_controller.status_message = "Ready"
+    mock_controller.is_ready.return_value = True
+    mock_controller.shortcut_manager = MagicMock()
+    mock_controller.shortcut_manager.get_trigger_display.return_value = "F8"
+
+    window = MainWindow(controller=mock_controller)
+    try:
+        # #5 Taskbar COM wrapper stays non-crashing
+        tb = WindowsTaskbarController(window)
+        tb.set_progress(40, 100)
+        tb.set_badge_color("#B87CF8", "Ready")
+        tb.clear_progress()
+
+        # #2 Offline model warm-up / @doc inline progress capsule
+        window.show_task_progress(45, "Warming local LLM on Vulkan GPU...", show_switch_cloud=True)
+        assert not window.task_progress_frame.isHidden()
+        assert window.task_progress_bar.value() == 45
+        assert "45%" in window.task_progress_pct.text()
+        assert not window.btn_task_switch_cloud.isHidden()
+        window.hide_task_progress()
+        assert window.task_progress_frame.isHidden() is True
+
+        # #3 Thinking Shimmer + live elapsed counter
+        window.update_state(AssistantState.PROCESSING, "Thinking...")
+        assert not window.thinking_shimmer_wrap.isHidden()
+        window._on_thinking_tick()
+        assert "s" in window.thinking_status_lbl.text()
+        window.stream_answer_text("Partial answer arriving...")
+        assert window.thinking_shimmer_wrap.isHidden() is True
+
+        # #7 Smooth hide_with_fade safely invocable
+        window.hide_with_fade()
+    finally:
+        window.close()
+
+    # #4 Dynamic Island expansion & elapsed label
+    pill = FloatingStatusIndicator()
+    try:
+        assert pill.COMPACT_W < pill.EXPANDED_W
+        pill.set_state("LISTENING", "Listening...")
+        assert not pill.level_bar.isHidden()
+        assert not pill.elapsed_lbl.isHidden()
+        pill.set_state("IDLE", "Ready")
+        assert pill.level_bar.isHidden() is True
+        assert pill.elapsed_lbl.isHidden() is True
+    finally:
+        pill.close()
+
+    # #6 SystemActionDispatcher progress listener + HistoryDialog inline status
+    seen = []
+    action_dispatcher.add_progress_listener(lambda p, m: seen.append((p, m)))
+    action_dispatcher._notify_progress(60, "Indexing sample.pdf · page 3/5...")
+    assert seen and seen[-1] == (60, "Indexing sample.pdf · page 3/5...")
+
+    hd = HistoryDialog()
+    try:
+        assert hasattr(hd, "export_status_lbl")
+    finally:
+        hd.close()
+
+
 
 

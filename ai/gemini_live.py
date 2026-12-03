@@ -185,9 +185,17 @@ class GeminiLiveSession:
             except asyncio.CancelledError:
                 break
             except Exception as e:
+                was_generating = self._awaiting_turn_response or self._server_is_generating
                 self._is_connected = False
                 self._session = None
                 self._resumption_handle = None  # Clear expired handle to prevent 1008 reconnection loops
+                self._awaiting_turn_response = False
+                self._server_is_generating = False
+                if was_generating:
+                    try:
+                        self.response_controller.handle_interrupted()
+                    except Exception:
+                        pass
                 err_str = str(e)
                 logger.info("Gemini Live session disconnected: %s", err_str)
 
@@ -267,15 +275,15 @@ class GeminiLiveSession:
             elif msg_type == "end_of_turn":
                 first_chunk_sent = False
                 try:
-                    logger.debug("Sending activity_end and audio_stream_end to Gemini Live for Turn ID %d.", tid)
+                    logger.debug("Sending activity_end to Gemini Live for Turn ID %d.", tid)
                     try:
                         await self._session.send_realtime_input(activity_end=types.ActivityEnd())
                     except Exception as e_ae:
-                        logger.debug("activity_end note: %s", e_ae)
-                    try:
-                        await self._session.send_realtime_input(audio_stream_end=True)
-                    except Exception as e_ase:
-                        logger.debug("audio_stream_end note: %s", e_ase)
+                        logger.debug("activity_end note (%s); falling back to audio_stream_end.", e_ae)
+                        try:
+                            await self._session.send_realtime_input(audio_stream_end=True)
+                        except Exception as e_ase:
+                            logger.debug("audio_stream_end note: %s", e_ase)
 
                     # Only open response acceptance once user speech has cleanly ended
                     if not self._current_turn_cancelled and tid == self._current_turn_id:
@@ -289,7 +297,11 @@ class GeminiLiveSession:
             elif msg_type == "text_query":
                 try:
                     logger.info("Sending typed text query to Gemini Live for Turn ID %d.", tid)
-                    await self._session.send_realtime_input(text=str(payload))
+                    # With manual VAD enabled on the session, send_client_content triggers turns reliably
+                    await self._session.send_client_content(
+                        turns=types.Content(role="user", parts=[types.Part(text=str(payload))]),
+                        turn_complete=True,
+                    )
                     if not self._current_turn_cancelled and tid == self._current_turn_id:
                         self._awaiting_turn_response = True
                         self._server_is_generating = True
@@ -332,6 +344,11 @@ class GeminiLiveSession:
                     tid = self._current_turn_id
                     if self._current_turn_cancelled:
                         continue
+                    if self.on_status_change:
+                        try:
+                            self.on_status_change("TOOL_ACTIVE", message.tool_call.function_calls[0].name or "tool")
+                        except Exception:
+                            pass
                     responses = []
                     from ai.system_actions import action_dispatcher
                     for fc in message.tool_call.function_calls:
@@ -406,13 +423,21 @@ class GeminiLiveSession:
                             has_output_transcription = True
                             self.response_controller.handle_output_transcription(content.output_transcription.text, tid)
 
-                    # 4f. Process native audio chunks and inline model text parts
+                    # 4f. Process native audio chunks and fallback text parts (strictly filter internal thought/reasoning parts)
                     if content.model_turn and content.model_turn.parts:
                         for part in content.model_turn.parts:
-                            if not has_output_transcription and hasattr(part, "text") and part.text:
-                                self.response_controller.handle_output_transcription(part.text, tid)
                             if part.inline_data and part.inline_data.data:
                                 self.response_controller.handle_audio_chunk(part.inline_data.data, tid)
+                            if (
+                                not has_output_transcription
+                                and not getattr(part, "thought", False)
+                                and hasattr(part, "text")
+                                and part.text
+                            ):
+                                txt_part = part.text.strip()
+                                # Skip Gemini internal reasoning headers (e.g. "**Evaluating user screen...**")
+                                if txt_part and not (txt_part.startswith("**") and "\n" not in txt_part and not (part.inline_data and part.inline_data.data)):
+                                    self.response_controller.handle_output_transcription(part.text, tid)
 
                     # 4g. Turn complete (all audio chunks for this turn arrived)
                     if content.turn_complete:
@@ -507,6 +532,9 @@ class GeminiLiveSession:
 
     def start_new_turn(self, turn_id: Optional[int] = None, is_text_query: bool = False):
         """Reset cancellation flag for a new user turn and interrupt any in-flight previous turn."""
+        if turn_id is not None and turn_id == self._current_turn_id and self._awaiting_turn_response:
+            # Already armed for this exact turn ID; do not mark current turn stale
+            return
         if turn_id is not None:
             self._current_turn_id = turn_id
         else:

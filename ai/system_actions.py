@@ -27,7 +27,7 @@ import subprocess
 import logging
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Optional, Tuple, List, Dict, Any, Callable
+from typing import Optional, Tuple, List, Dict, Any, Callable, Collection
 
 logger = logging.getLogger("AURA.SystemActions")
 
@@ -142,6 +142,22 @@ class SystemActionDispatcher:
         for cb in list(cls._action_listeners):
             try:
                 cb(message)
+            except Exception:
+                pass
+
+    @classmethod
+    def add_progress_listener(cls, callback: Callable[[int, str], None]):
+        """Subscribe to inline task progress updates (percent, status_message)."""
+        if not hasattr(cls, "_progress_listeners"):
+            cls._progress_listeners = []
+        if callback not in cls._progress_listeners:
+            cls._progress_listeners.append(callback)
+
+    @classmethod
+    def _notify_progress(cls, percent: int, message: str):
+        for cb in list(getattr(cls, "_progress_listeners", [])):
+            try:
+                cb(int(percent), str(message))
             except Exception:
                 pass
 
@@ -348,22 +364,30 @@ class SystemActionDispatcher:
         suffix = chosen_file.suffix.lower()
         extracted = ""
         try:
+            cls._notify_progress(15, f"Reading {chosen_file.name}...")
             if suffix == ".pdf":
                 try:
                     from pypdf import PdfReader
                     reader = PdfReader(str(chosen_file))
                     parts: List[str] = []
-                    for page in reader.pages[:6]:
+                    target_pages = reader.pages[:6]
+                    total_pg = max(1, len(target_pages))
+                    for idx, page in enumerate(target_pages, start=1):
+                        pct = 20 + int((idx / total_pg) * 75)
+                        cls._notify_progress(pct, f"Indexing {chosen_file.name} · page {idx}/{total_pg}...")
                         txt = (page.extract_text() or "").strip()
                         if txt:
                             parts.append(txt)
                         if sum(len(p) for p in parts) >= max_chars:
                             break
                     extracted = "\n".join(parts)
+                    cls._notify_progress(100, f"Indexed {chosen_file.name}")
                 except Exception as pdf_err:
+                    cls._notify_progress(100, "")
                     return False, f"Could not extract text from PDF '{chosen_file.name}': {pdf_err}"
             elif suffix == ".docx":
                 try:
+                    cls._notify_progress(55, f"Parsing {chosen_file.name}...")
                     with zipfile.ZipFile(str(chosen_file), "r") as zf:
                         xml_bytes = zf.read("word/document.xml")
                     root = ET.fromstring(xml_bytes)
@@ -374,10 +398,13 @@ class SystemActionDispatcher:
                             if texts:
                                 paras.append("".join(texts))
                     extracted = "\n".join(paras)
+                    cls._notify_progress(100, f"Indexed {chosen_file.name}")
                 except Exception as docx_err:
+                    cls._notify_progress(100, "")
                     return False, f"Could not read DOCX '{chosen_file.name}': {docx_err}"
             else:
                 extracted = chosen_file.read_text(encoding="utf-8", errors="replace")
+                cls._notify_progress(100, f"Read {chosen_file.name}")
         except Exception as read_err:
             return False, f"Failed reading '{chosen_file.name}': {read_err}"
 
@@ -1278,6 +1305,29 @@ Write-Output $res.Text
             logger.warning("Offline OCR error: %s", e)
             return False, win_title, ""
 
+    @staticmethod
+    def _clean_ocr_preview(ocr_txt: str, max_len: int = 240) -> str:
+        """Filter repetitive IDE/browser chrome words so fallback OCR previews stay readable."""
+        if not ocr_txt:
+            return ""
+        noise_words = {
+            "file", "edit", "selection", "view", "go", "run", "terminal", "help", "explorer",
+            "settings", "general", "appearance", "notifications", "models", "browser",
+            "projects", "extensions", "problems", "output", "debug", "ports", "comments",
+            "outline", "timeline", "conversations", "give", "feedback", "show", "all",
+        }
+        clean_lines = []
+        for raw_ln in ocr_txt.splitlines():
+            ln = " ".join(raw_ln.split())
+            if not ln or len(ln) <= 2:
+                continue
+            words = {w.lower().strip(".,:;|/\\") for w in ln.split()}
+            if len(words) >= 3 and len(words - noise_words) <= 1:
+                continue
+            clean_lines.append(ln)
+        joined = " · ".join(clean_lines) if clean_lines else " ".join(ocr_txt.split())
+        return (joined[:max_len] + "...") if len(joined) > max_len else joined
+
     @classmethod
     def parse_and_execute(cls, text: str) -> Optional[str]:
         """
@@ -1319,12 +1369,13 @@ Write-Output $res.Text
             preview = content[:180] + ("..." if len(content) > 180 else "")
             return f"Your clipboard says: {preview}"
 
-        # 3. Pure "read screen" / "read my screen" -> direct OCR preview; analytical questions route to LLM + OCR
+        # 3. Direct OCR preview fallback (note: LocalAIEngine routes screen queries to Vision/LLM first)
         if re.search(r"^(?:please\s+)?(?:read|show|scan)\s+(?:the\s+|my\s+)?screen$", clean_punct):
             ok, win_title, ocr_txt = cls.ocr_screen_text()
             if ok and ocr_txt:
-                preview = ocr_txt[:260] + ("..." if len(ocr_txt) > 260 else "")
-                return f"On '{win_title}', I see: {preview}"
+                preview = cls._clean_ocr_preview(ocr_txt, max_len=240)
+                if preview:
+                    return f"On '{win_title}', I see: {preview}"
             return f"Your active window is '{win_title}', but no readable text was detected."
 
         # 3.5 Power, Theme, Screenshot & Brightness Controls
@@ -1761,8 +1812,11 @@ Write-Output $res.Text
         )
 
     @staticmethod
-    def get_openai_tool_schemas(include_web: bool = False) -> List[Dict[str, Any]]:
-        """OpenAI/Qwen2.5 JSON tool declarations for dynamic offline agentic function calling."""
+    def get_openai_tool_schemas(
+        include_web: bool = False,
+        tool_names: Optional[Collection[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """OpenAI/Qwen2.5 JSON tool declarations (full or intent-trimmed subset) for offline function calling."""
         schemas: List[Dict[str, Any]] = [
             {
                 "type": "function",
@@ -1986,6 +2040,9 @@ Write-Output $res.Text
                     },
                 },
             })
+        if tool_names is not None:
+            allowed = set(tool_names)
+            return [s for s in schemas if (s.get("function") or {}).get("name") in allowed]
         return schemas
 
 

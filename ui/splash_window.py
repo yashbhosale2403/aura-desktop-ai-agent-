@@ -167,7 +167,7 @@ class SplashWindow(QWidget):
         if self._bar_anim is not None:
             self._bar_anim.stop()
 
-        if clamped - start_val > 1:
+        if clamped - start_val > 1 and clamped < 100:
             anim = QPropertyAnimation(self.progress_bar, b"value", self)
             anim.setDuration(120)
             anim.setStartValue(start_val)
@@ -182,7 +182,7 @@ class SplashWindow(QWidget):
         app = QApplication.instance()
         if app is not None:
             app.processEvents()
-            if clamped > start_val:
+            if clamped > start_val and clamped < 100:
                 self.progress_bar.setValue(clamped)
                 app.processEvents()
 

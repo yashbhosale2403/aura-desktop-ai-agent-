@@ -281,6 +281,10 @@ def build_live_config(
         ),
         "input_audio_transcription": types.AudioTranscriptionConfig(),
         "output_audio_transcription": types.AudioTranscriptionConfig(),
+        # Manual PTT uses explicit ActivityStart/ActivityEnd; disable server automatic VAD to avoid 1007 closes.
+        "realtime_input_config": types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)
+        ),
     }
 
     if resumption_handle:

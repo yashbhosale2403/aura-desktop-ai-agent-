@@ -743,6 +743,15 @@ class HistoryDialog(QDialog):
 
         main_layout.addLayout(top_bar)
 
+        self.export_status_lbl = QLabel("")
+        self.export_status_lbl.setStyleSheet(
+            "background-color: rgba(108, 56, 247, 0.16); color: #D8B4FE; "
+            "font-size: 11px; font-weight: 600; padding: 5px 12px; "
+            "border-radius: 8px; border: 1px solid rgba(184, 124, 248, 0.32);"
+        )
+        self.export_status_lbl.hide()
+        main_layout.addWidget(self.export_status_lbl)
+
         # 2. Search Bar Row (Apple pill search with clear button)
         search_row = QHBoxLayout()
         self.search_input = QLineEdit()
@@ -1001,6 +1010,9 @@ class HistoryDialog(QDialog):
         )
         if file_path:
             try:
+                self.export_status_lbl.setText(f"Exporting {len(entries)} turns...")
+                self.export_status_lbl.show()
+                QApplication.processEvents()
                 if file_path.lower().endswith(".json") or "JSON" in selected_filter:
                     content = self.hm.export_as_json()
                 elif file_path.lower().endswith(".txt") or "Text" in selected_filter:
@@ -1011,6 +1023,8 @@ class HistoryDialog(QDialog):
 
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write(content)
+                self.export_status_lbl.setText(f"Exported {len(entries)} turns cleanly.")
+                QTimer.singleShot(3500, self.export_status_lbl.hide)
                 QMessageBox.information(
                     self,
                     "Export Successful",

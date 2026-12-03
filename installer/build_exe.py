@@ -80,6 +80,7 @@ def build():
         "--hidden-import=ui.model_manager_dialog",
         "--hidden-import=ui.ui_kit",
         "--hidden-import=ui.splash_window",
+        "--hidden-import=ui.win32_presplash",
         "--hidden-import=audio.voice_preview",
         "--hidden-import=audio.chime_player",
         "--hidden-import=audio.speed_modifier",

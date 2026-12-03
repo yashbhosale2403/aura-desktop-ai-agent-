@@ -5,6 +5,7 @@ Captures and formats text transcriptions (both user query and AI answer) for the
 Tracks timing milestones with perf_monitor.
 """
 
+import re
 import logging
 from typing import Optional, Callable
 from audio.audio_player import AudioPlayer
@@ -244,10 +245,14 @@ class ResponseController:
                         if stripped:
                             clean_text = stripped
 
+        # Strip any accidental <think>...</think> or <tool_call>...</tool_call> fragments
+        clean_text = re.sub(r"<think>.*?</think>", "", clean_text, flags=re.DOTALL | re.IGNORECASE)
+        clean_text = re.sub(r"<tool_call>.*?</tool_call>", "", clean_text, flags=re.DOTALL | re.IGNORECASE).strip()
+
         if not clean_text:
             return
 
-        if not self._has_received_audio and not self._has_triggered_response_start:
+        if not self.suppress_audio and not self._has_received_audio and not self._has_triggered_response_start:
             self._has_triggered_response_start = True
             if self.on_response_started:
                 try:

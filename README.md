@@ -13,7 +13,7 @@
 [![Offline Engine](https://img.shields.io/badge/Offline-Vulkan%20GPU%20%2B%20Piper-B87CF8?style=flat-square)](https://github.com/ggerganov/llama.cpp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 
-[Features](#-key-features) • [Screenshots](#-screenshots) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Shortcuts & Prefixes](#-shortcuts--command-prefixes) • [Build](#-building-exe--installer) • [Security](#-security--privacy)
+[Features](#-key-features) • [New Interface](#-new-interface-screenshots) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Shortcuts & Prefixes](#-shortcuts--command-prefixes) • [Build](#-building-exe--installer) • [Security](#-security--privacy)
 
 </div>
 
@@ -21,26 +21,27 @@
 
 ## ✨ Key Features
 
-* **Instant Launch Splash & Native Windows Integration:** Opens an animated obsidian/violet [`SplashWindow`](ui/splash_window.py) tracking real subsystem initialization milestones before handing off smoothly into the dashboard. Styled with Windows 11 dark DWM caption chrome, rounded corners, and pure `QPainter` vector iconography.
+* **Widescreen 3-Column Studio Dashboard:** Unified obsidian desktop workspace ([Overview](docs/screenshots/aura_dashboard_overview.png), **Conversations**, [Tools & Macros](docs/screenshots/aura_dashboard_tools.png), **Voice & Models**, and [Quick Settings](docs/screenshots/aura_dashboard_settings.png)) featuring a live cyan-to-violet waveform orb, background tray daemon status, one-click tool/macro execution, recent topic history, and live telemetry sparklines.
+* **Instant `<50ms` Win32 Pre-Splash & Native Windows Integration:** Launches an immediate GDI pre-splash ([`win32_presplash.py`](ui/win32_presplash.py)) that hands off cleanly to [`SplashWindow`](ui/splash_window.py) while AI subsystems warm up, styled with Windows 11 dark DWM chrome and pure `QPainter` vector graphics.
 * **Dual-Engine AI Architecture (`API Key` Cloud vs `Model` Offline):**
-  * **Cloud Mode (Google Gemini Live):** Real-time duplex WebSocket audio & streaming text via `gemini-2.5-flash-native-audio-latest`, with full local-model VRAM/RAM eviction on switch.
-  * **100% Offline Mode (Vulkan GPU):** Zero-API-key local inference powered by `llama-cpp-python` (Vulkan GPU auto-offload), `faster-whisper` speech recognition with Silero VAD, and **Piper ONNX** neural voices (`Amy`, `Lessac`, `Ryan`, `Alan`).
-* **Multimodal Screen Vision & Offline OCR:** Inspects active application windows using **Qwen2.5-VL** paired with **Windows WinRT OCR** (`Windows.Media.Ocr`) and 1280px detail capture, complete with a 45-second follow-up screenshot cache.
+  * **Cloud Mode (Google Gemini Live + REST Fallback):** Real-time duplex WebSocket audio, vision, and tool calls via `gemini-2.5-flash-native-audio-latest` with `gemini-3.5-flash-lite` REST fallback and full local-model VRAM/RAM eviction on switch.
+  * **High-Speed 100% Offline Mode (Vulkan GPU):** Local `llama-cpp-python` (Vulkan GPU + Flash Attention + Q8 KV cache) paired with intent-gated tool schemas, static prefix KV-cache reuse, `faster-whisper` + Silero VAD, and **Piper ONNX** neural voices (`Amy`, `Lessac`, `Ryan`, `Alan`) starting audio at the first clause boundary.
+* **OCR-First Multimodal Screen Vision:** Inspects active application windows via `PrintWindow` + **Windows WinRT OCR** (`Windows.Media.Ocr`)—routing text-rich code/terminal screens directly to fast text inference while preserving **Qwen2.5-VL** (`560px` / `896px`) for pixel UI, images, and charts with a 45-second follow-up cache.
 * **Translucent Global Spotlight (`Ctrl+Shift+Space`):** Top-center quick command bar (`@screen`, `@note`, `@macro`, `@doc`) with Markdown/code highlighting, speak button, and one-click copy or expand to main view.
 * **Walkie-Talkie Hardware Hooks & Zero-Listen Idle:** Direct Win32 low-level keyboard hook + hardware polling layer supporting **Copilot Key (F23)**, **F8**, **Num /**, or any custom shortcut—with **strict zero-listen idle** (microphone stream dormant until triggered) plus optional opt-in `'Hey AURA'` wake-word mode.
-* **16 Desktop Tools & Persistent Memory:** Launch apps/folders/URLs, search files, extract text from `.pdf`/`.docx`/Markdown files, rewrite selected text in place (`replace_selection`), save timestamped notes, run custom multi-step voice macros, set reminders, control volume/brightness/media/window snapping, and query long-term SQLite FTS5 memory (`%APPDATA%\AURA\aura_memory.db`).
+* **16 Desktop Tools & Persistent Memory:** Launch apps/folders/URLs, search files, extract text from `.pdf`/`.docx`/Markdown files, rewrite selected text in place (`replace_selection`), save timestamped notes, run custom multi-step voice macros, set timers, control volume/brightness/media/window snapping, and query long-term SQLite FTS5 memory (`%APPDATA%\AURA\aura_memory.db`).
 
 ---
 
-## 📸 Screenshots
+## 📸 New Interface Screenshots
 
-| Main Dashboard | Spotlight Overlay | Instant Launch Splash |
+| Studio Overview Dashboard | Tools & Instant Macros | Quick Settings & Telemetry |
 | :---: | :---: | :---: |
-| ![AURA Main](docs/screenshots/aura_main.png) | ![AURA Spotlight](docs/screenshots/aura_spotlight.png) | ![AURA Splash](docs/screenshots/aura_splash.png) |
+| ![AURA Studio Dashboard](docs/screenshots/aura_dashboard_overview.png) | ![AURA Tools and Macros](docs/screenshots/aura_dashboard_tools.png) | ![AURA Quick Settings](docs/screenshots/aura_dashboard_settings.png) |
 
-| Dual-Engine Settings | Conversation History |
-| :---: | :---: |
-| ![AURA Settings](docs/screenshots/aura_settings.png) | ![AURA History](docs/screenshots/aura_history.png) |
+| Spotlight Overlay | Full Hardware Settings | Conversation History | Instant Launch Splash |
+| :---: | :---: | :---: | :---: |
+| ![AURA Spotlight](docs/screenshots/aura_spotlight.png) | ![AURA Settings](docs/screenshots/aura_settings.png) | ![AURA History](docs/screenshots/aura_history.png) | ![AURA Splash](docs/screenshots/aura_splash.png) |
 
 ---
 
@@ -49,11 +50,11 @@
 ```mermaid
 flowchart LR
     Input["Voice PTT (Num / · F8 · Copilot) / Spotlight / Silent Input"] --> Ctrl["PushToTalkController"]
-    Ctrl -->|Cloud Mode| Cloud["Gemini Live WebSocket Session"]
-    Ctrl -->|Offline Mode| Local["LocalEngine (Faster-Whisper + Qwen LLM/VL + Piper TTS)"]
-    Cloud & Local -->|Tool Calls| Tools["16 OS & Desktop Actions + Macro Engine"]
-    Cloud & Local -->|Context| Mem["SQLite FTS5 Memory + Topic History"]
-    Ctrl --> UI["PySide6 Studio UI (Dashboard · Spotlight · Tray · Floating Pill)"]
+    Ctrl -->|Cloud Mode| Cloud["Gemini Live WebSocket + 3.5 Flash Lite REST Fallback"]
+    Ctrl -->|Offline Mode| Local["LocalEngine (Faster-Whisper + KV-Cached Qwen / VL + Clause Piper TTS)"]
+    Cloud & Local -->|Tool Calls| Tools["16 Intent-Gated OS & Desktop Actions + Macro Engine"]
+    Cloud & Local -->|Context| Mem["WinRT OCR-First Router + SQLite FTS5 Memory"]
+    Ctrl --> UI["PySide6 Widescreen Dashboard (Overview · Tools · Quick Settings · Spotlight · Tray)"]
 ```
 
 ### Offline Model Tiers
@@ -150,9 +151,11 @@ $env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; pytest -v
 ├── security/            # Windows Credential Manager (DPAPI) secret storage
 ├── settings/            # Atomic JSON settings & database layer
 ├── tests/               # Pytest unit, controller, engine & PySide6 UI suites
-├── ui/                  # Dashboard, Splash, Spotlight, Settings, History, Tray & ui_kit
-└── main.py              # Fast staged entrypoint with instant splash progress
+├── ui/                  # Widescreen Dashboard, Win32 Pre-Splash, Splash, Spotlight, Settings, Tray
+└── main.py              # Fast staged entrypoint with instant pre-splash & progress handoff
 ```
+
+> **Showcase Website:** The minimal Obsidian/Violet feature-showcase website lives on branch [`aura-website-redesign`](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/tree/aura-website-redesign/website).
 
 ---
 

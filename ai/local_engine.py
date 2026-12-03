@@ -47,6 +47,24 @@ VISION_PRO_LLM_REPO = "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF"
 VISION_PRO_LLM_FILENAME = "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
 VISION_PRO_MMPROJ_FILENAME = "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
 
+LLM_GPU_CTX = 2048
+VISION_GPU_CTX = 2048
+
+STATIC_SYSTEM_PROMPT = (
+    "You are AURA, a helpful, concise Windows desktop voice assistant running locally offline. "
+    "Output ONLY the final answer directly in 1-3 clear sentences — never output <think> tags, "
+    "reasoning steps, tool JSON, or debug commentary. "
+    "When LIVE SCREEN OCR TEXT is attached in the user message, answer directly from that attached "
+    "screen text (including exact numbers, views, titles, or errors shown) and NEVER claim you "
+    "do not have access to or cannot see the user's screen."
+)
+
+STATIC_VISION_SYSTEM_PROMPT = (
+    "You are AURA, a Windows desktop voice assistant with live screen vision. "
+    "Answer directly and concisely from the screenshot pixels and OCR text in clear natural prose. "
+    "Never output <think> tags, internal reasoning, or raw unformatted toolbar dumps."
+)
+
 LOCAL_LLM_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "lite",
@@ -332,8 +350,20 @@ def detect_vulkan_devices() -> List[Tuple[int, int, str]]:
         return []
 
 
+def _has_llama_cuda_backend() -> bool:
+    """Return True if the installed llama_cpp wheel bundles native ggml-cuda binaries."""
+    try:
+        import llama_cpp
+        lib_dir = Path(llama_cpp.__file__).resolve().parent / "lib"
+        if lib_dir.is_dir():
+            return any(p.name.lower().startswith("ggml-cuda") for p in lib_dir.iterdir())
+    except Exception:
+        pass
+    return False
+
+
 def _configure_vulkan_gpu() -> Tuple[int, str]:
-    """Select the discrete Vulkan GPU BEFORE importing llama_cpp so ggml-vulkan initializes cleanly.
+    """Select the discrete GPU BEFORE importing llama_cpp so CUDA or ggml-vulkan initializes cleanly.
 
     Returns (n_gpu_layers, device_label).
     """
@@ -354,6 +384,8 @@ def _configure_vulkan_gpu() -> Tuple[int, str]:
     except Exception:
         return 0, "CPU"
 
+    if _has_llama_cuda_backend() and not chosen_label.startswith("CUDA"):
+        chosen_label = f"CUDA ({chosen_label})"
     return -1, chosen_label
 
 PIPER_VOICE_NAME = "en_US-amy-medium"
@@ -418,6 +450,46 @@ def _get_piper_model_dir() -> Path:
     return pdir
 
 
+class _QwenSpeculativeDraft:
+    """Lightweight incremental LlamaDraftModel adapter wrapping a small Qwen2.5-0.5B GGUF model."""
+
+    def __init__(self, draft_llm: Any, num_pred_tokens: int = 4):
+        self.draft_llm = draft_llm
+        self.num_pred_tokens = max(1, int(num_pred_tokens))
+        self._evaluated_tokens: List[int] = []
+
+    def __call__(self, input_ids: Any, /, **kwargs: Any) -> Any:
+        tokens = [int(t) for t in input_ids.tolist()]
+        if not tokens:
+            return np.array([], dtype=np.intc)
+
+        # Find shared prefix length so incremental tokens avoid re-evaluating prompt KV cache
+        lcp = 0
+        limit = min(len(self._evaluated_tokens), len(tokens))
+        while lcp < limit and self._evaluated_tokens[lcp] == tokens[lcp]:
+            lcp += 1
+
+        if lcp < len(self._evaluated_tokens):
+            try:
+                self.draft_llm.reset()
+            except Exception:
+                pass
+            lcp = 0
+
+        new_tokens = tokens[lcp:]
+        if new_tokens:
+            self.draft_llm.eval(new_tokens)
+
+        drafted: List[int] = []
+        for _ in range(self.num_pred_tokens):
+            nxt = int(self.draft_llm.sample(temp=0.0))
+            drafted.append(nxt)
+            self.draft_llm.eval([nxt])
+
+        self._evaluated_tokens = tokens + drafted
+        return np.array(drafted, dtype=np.intc)
+
+
 class LocalAIEngine:
     """
     Manages local speech recognition, offline LLM streaming, and neural voice synthesis.
@@ -435,6 +507,7 @@ class LocalAIEngine:
     def __init__(self):
         self._whisper_model = None
         self._llm_model = None
+        self._draft_llm = None
         self._vision_model = None
         self._vision_handler = None
         self._piper_voice = None
@@ -578,8 +651,15 @@ class LocalAIEngine:
         return 4096.0
 
     def _evict_llm_only(self) -> None:
-        """Close and release only the text GGUF LLM to free VRAM/commit before loading a larger sibling."""
+        """Close and release only the text GGUF LLM (and any speculative draft model) to free VRAM/commit."""
         with self._llm_lock:
+            if getattr(self, "_draft_llm", None) is not None:
+                try:
+                    if hasattr(self._draft_llm, "close"):
+                        self._draft_llm.close()
+                except Exception:
+                    pass
+                self._draft_llm = None
             if self._llm_model is not None:
                 try:
                     if hasattr(self._llm_model, "close"):
@@ -587,6 +667,61 @@ class LocalAIEngine:
                 except Exception:
                     pass
                 self._llm_model = None
+
+    @staticmethod
+    def _build_llama_init_kwargs(
+        llama_mod: Any,
+        model_path: str,
+        n_ctx: int,
+        threads: int,
+        n_gpu_layers: int,
+        chat_handler: Any = None,
+        draft_model: Any = None,
+    ) -> Dict[str, Any]:
+        """Build optimized Llama(...) kwargs enabling flash_attn + Q8 KV cache on GPU."""
+        kwargs: Dict[str, Any] = {
+            "model_path": model_path,
+            "n_ctx": n_ctx,
+            "n_batch": 512,
+            "n_threads": threads,
+            "n_gpu_layers": n_gpu_layers,
+            "verbose": False,
+        }
+        if chat_handler is not None:
+            kwargs["chat_handler"] = chat_handler
+        if n_gpu_layers != 0:
+            q8_type = getattr(llama_mod, "GGML_TYPE_Q8_0", 8)
+            if isinstance(q8_type, int) and not isinstance(q8_type, bool):
+                kwargs["type_k"] = q8_type
+                kwargs["type_v"] = q8_type
+            kwargs["flash_attn"] = True
+            if draft_model is not None:
+                kwargs["draft_model"] = draft_model
+        return kwargs
+
+    @staticmethod
+    def _instantiate_llama_with_fallback(llama_cls: Any, kwargs: Dict[str, Any]) -> Any:
+        """Instantiate Llama with flash_attn/Q8 KV/draft tuning, stripping optional flags if unsupported."""
+        try:
+            return llama_cls(**kwargs)
+        except TypeError:
+            # Mock or older llama-cpp wheel without newer tuning kwargs
+            minimal = {
+                k: v for k, v in kwargs.items()
+                if k not in ("flash_attn", "type_k", "type_v", "draft_model")
+            }
+            return llama_cls(**minimal)
+        except Exception as err:
+            if kwargs.get("n_gpu_layers", 0) != 0 and any(
+                k in kwargs for k in ("flash_attn", "type_k", "type_v", "draft_model")
+            ):
+                logger.warning("Retrying GPU model load without flash_attn/Q8 KV/draft (%s).", err)
+                plain_gpu = {
+                    k: v for k, v in kwargs.items()
+                    if k not in ("flash_attn", "type_k", "type_v", "draft_model")
+                }
+                return llama_cls(**plain_gpu)
+            raise
 
     def _evict_vision_only(self) -> None:
         """Close and release only the multimodal Vision LLM + projector."""
@@ -626,21 +761,53 @@ class LocalAIEngine:
                 filename=filename,
             )
 
+        import llama_cpp
+        draft_adapter = None
+        if n_gpu_layers != 0 and tier_label == "7B-Pro" and self._get_available_commit_mb() >= 2800.0:
+            try:
+                draft_path = hf_hub_download(
+                    repo_id=LITE_LLM_REPO,
+                    filename=LITE_LLM_FILENAME,
+                    local_files_only=True,
+                )
+                draft_kwargs = self._build_llama_init_kwargs(
+                    llama_cpp,
+                    draft_path,
+                    n_ctx=LLM_GPU_CTX,
+                    threads=threads,
+                    n_gpu_layers=n_gpu_layers,
+                )
+                draft_llm = self._instantiate_llama_with_fallback(Llama, draft_kwargs)
+                self._draft_llm = draft_llm
+                draft_adapter = _QwenSpeculativeDraft(draft_llm, num_pred_tokens=4)
+                logger.info("Paired Qwen2.5-0.5B speculative draft model with 7B-Pro.")
+            except Exception as draft_err:
+                logger.debug("Skipping 0.5B speculative draft model (%s).", draft_err)
+                self._draft_llm = None
+                draft_adapter = None
+
         used_gpu = False
         try:
-            self._llm_model = Llama(
-                model_path=model_path,
-                n_ctx=3072,
-                n_batch=512,
-                n_threads=threads,
+            gpu_kwargs = self._build_llama_init_kwargs(
+                llama_cpp,
+                model_path,
+                n_ctx=LLM_GPU_CTX,
+                threads=threads,
                 n_gpu_layers=n_gpu_layers,
-                verbose=False,
+                draft_model=draft_adapter,
             )
+            self._llm_model = self._instantiate_llama_with_fallback(Llama, gpu_kwargs)
             used_gpu = n_gpu_layers != 0
         except Exception as gpu_err:
+            if getattr(self, "_draft_llm", None) is not None:
+                try:
+                    self._draft_llm.close()
+                except Exception:
+                    pass
+                self._draft_llm = None
             if n_gpu_layers == 0:
                 raise
-            logger.warning("Vulkan GPU offload failed for %s (%s); falling back to CPU.", tier_label, gpu_err)
+            logger.warning("GPU offload failed for %s (%s); falling back to CPU.", tier_label, gpu_err)
             self._llm_model = Llama(
                 model_path=model_path,
                 n_ctx=1024,
@@ -734,27 +901,28 @@ class LocalAIEngine:
                 self._evict_llm_only()
 
             try:
+                import llama_cpp
                 handler = Qwen25VLChatHandler(clip_model_path=mmproj_path, verbose=False)
                 used_gpu = False
                 try:
-                    self._vision_model = Llama(
-                        model_path=model_path,
-                        chat_handler=handler,
-                        n_ctx=4096,
-                        n_batch=512,
-                        n_threads=threads,
+                    vis_kwargs = self._build_llama_init_kwargs(
+                        llama_cpp,
+                        model_path,
+                        n_ctx=VISION_GPU_CTX,
+                        threads=threads,
                         n_gpu_layers=n_gpu_layers,
-                        verbose=False,
+                        chat_handler=handler,
                     )
+                    self._vision_model = self._instantiate_llama_with_fallback(Llama, vis_kwargs)
                     used_gpu = n_gpu_layers != 0
                 except Exception as gpu_err:
                     if n_gpu_layers == 0:
                         raise
-                    logger.warning("Vulkan GPU offload failed for %s (%s); retrying on CPU.", target_tag, gpu_err)
+                    logger.warning("GPU offload failed for %s (%s); retrying on CPU.", target_tag, gpu_err)
                     self._vision_model = Llama(
                         model_path=model_path,
                         chat_handler=handler,
-                        n_ctx=2048,
+                        n_ctx=VISION_GPU_CTX,
                         n_threads=threads,
                         n_gpu_layers=0,
                         verbose=False,
@@ -902,6 +1070,7 @@ class LocalAIEngine:
         self,
         is_still_local_fn: Optional[Callable[[], bool]] = None,
         on_ready: Optional[Callable[[], None]] = None,
+        on_progress: Optional[Callable[[int, str], None]] = None,
     ):
         """
         Pre-warm Whisper STT, Qwen2.5 LLM, and Piper Neural TTS in a background thread
@@ -911,14 +1080,26 @@ class LocalAIEngine:
         if self._prewarm_thread and self._prewarm_thread.is_alive():
             return
 
+        def _emit_prog(pct: int, msg: str):
+            if on_progress:
+                try:
+                    on_progress(pct, msg)
+                except Exception:
+                    pass
+
         def _worker():
             logger.info("Pre-warming local AI pipeline in background...")
-            steps = (self.load_model, self.load_tts, self.load_llm)
-            for step_fn in steps:
+            steps = (
+                (15, "Loading Whisper speech model...", self.load_model),
+                (48, "Loading Piper neural voice...", self.load_tts),
+                (75, "Warming local LLM on Vulkan GPU...", self.load_llm),
+            )
+            for pct, msg, step_fn in steps:
                 if is_still_local_fn and not is_still_local_fn():
                     logger.info("Engine switched away from local mode during pre-warm; evicting.")
                     self.unload_model()
                     return
+                _emit_prog(pct, msg)
                 step_fn()
 
             if is_still_local_fn and not is_still_local_fn():
@@ -926,6 +1107,7 @@ class LocalAIEngine:
                 return
 
             logger.info("Local AI pipeline pre-warmed and ready for instant response.")
+            _emit_prog(100, "Offline GPU Engine Ready")
             if on_ready:
                 try:
                     on_ready()
@@ -1034,6 +1216,8 @@ class LocalAIEngine:
         # Display setting tweaks ("my screen brightness", "screen resolution") are desktop controls, not visual queries
         if any(ctrl in lower_q for ctrl in ("brightness", "resolution", "refresh rate", "screensaver")):
             return False
+        if "@screen" in lower_q:
+            return True
         return bool(
             re.search(
                 r"\b("
@@ -1048,13 +1232,55 @@ class LocalAIEngine:
         )
 
     @staticmethod
+    def _sanitize_model_output(text: str, partial: bool = False) -> str:
+        """
+        Strip internal reasoning (<think>...</think>), <tool_call> blocks,
+        raw tool JSON, and scratchpad prefixes so only crisp final prose reaches the user.
+        """
+        if not text:
+            return ""
+        cleaned = text
+        # Strip complete reasoning and tool blocks
+        cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"<tool_call>.*?</tool_call>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+
+        if partial:
+            # While streaming, hide any unclosed <think> or <tool_call> block until closed
+            cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+            cleaned = re.sub(r"<tool_call>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+            # Suppress unclosed leading JSON tool payload
+            if cleaned.lstrip().startswith("{") and '"name"' in cleaned:
+                return ""
+            # Hold back bare tag prefix being typed token-by-token (e.g. "<th", "<tool")
+            tail_tag = re.search(r"<(?:t(?:h(?:i(?:n(?:k)?)?)?|o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?)?$", cleaned, re.IGNORECASE)
+            if tail_tag:
+                cleaned = cleaned[:tail_tag.start()]
+
+        cleaned = re.sub(r"</?(?:think|tool_call)>", "", cleaned, flags=re.IGNORECASE)
+        # Strip leading ReAct-style monologue lines when real answer prose follows
+        cleaned = re.sub(
+            r"^(?:(?:Thought|Reasoning|Analysis|Action|Observation)\s*:\s*[^\n]*\n+)+",
+            "",
+            cleaned.lstrip(),
+            flags=re.IGNORECASE,
+        )
+        # Strip standalone JSON tool invocation if no prose wrapped it
+        stripped = cleaned.strip()
+        if stripped.startswith("{") and stripped.endswith("}") and '"name"' in stripped and '"arguments"' in stripped:
+            return ""
+        if stripped.startswith(":"):
+            stripped = stripped.lstrip(": ").strip()
+        return stripped
+
+    @classmethod
     def _emit_buffered_sentences(
+        cls,
         text: str,
         on_sentence: Optional[Callable[[str], None]] = None,
         on_text_token: Optional[Callable[[str], None]] = None,
     ) -> None:
         """Push completed text to optional UI token and TTS sentence callbacks."""
-        clean = (text or "").strip()
+        clean = cls._sanitize_model_output(text or "", partial=False)
         if not clean:
             return
         if on_text_token is not None:
@@ -1070,8 +1296,9 @@ class LocalAIEngine:
                 except Exception:
                     pass
 
-    @staticmethod
+    @classmethod
     def _stream_completion_chunks(
+        cls,
         model: Any,
         messages: List[Dict[str, Any]],
         max_tokens: int = 80,
@@ -1079,48 +1306,77 @@ class LocalAIEngine:
         on_sentence: Optional[Callable[[str], None]] = None,
         on_text_token: Optional[Callable[[str], None]] = None,
     ) -> str:
-        """Stream a chat completion with incremental sentence and UI token callbacks."""
+        """Stream a chat completion with sanitized incremental sentence and UI token callbacks."""
         stream = model.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
             temperature=temperature,
             stream=True,
         )
-        full_parts: List[str] = []
-        sentence_buf = ""
+        raw_parts: List[str] = []
+        emitted_tts_len = 0
+        last_ui_clean = ""
         tok_counter = 0
+
         for event in stream:
             delta = event.get("choices", [{}])[0].get("delta", {})
             tok = delta.get("content") or ""
             if not tok:
                 continue
-            full_parts.append(tok)
-            sentence_buf += tok
+            raw_parts.append(tok)
             tok_counter += 1
 
-            if on_text_token is not None and (tok_counter % 3 == 0 or tok.endswith((".", "!", "?", "\n"))):
+            clean_so_far = cls._sanitize_model_output("".join(raw_parts), partial=True)
+            if not clean_so_far:
+                continue
+
+            if on_text_token is not None and clean_so_far != last_ui_clean and (
+                tok_counter % 3 == 0 or tok.endswith((".", "!", "?", "\n"))
+            ):
+                last_ui_clean = clean_so_far
                 try:
-                    on_text_token("".join(full_parts))
+                    on_text_token(clean_so_far)
                 except Exception:
                     pass
 
-            if on_sentence is not None and (
-                any(p in sentence_buf for p in (". ", "! ", "? ", ".\n", "!\n", "?\n"))
-                or (len(sentence_buf) >= 24 and sentence_buf.rstrip().endswith((".", "!", "?")))
-            ):
-                split_match = re.match(r"^(.*?[.!?])(?:\s+(.*))?$", sentence_buf.strip(), re.DOTALL)
-                if split_match:
-                    ready_sentence = split_match.group(1).strip()
-                    remainder = (split_match.group(2) or "").strip()
-                    if ready_sentence:
-                        on_sentence(ready_sentence)
-                    sentence_buf = remainder
+            if on_sentence is not None and len(clean_so_far) > emitted_tts_len:
+                pending = clean_so_far[emitted_tts_len:]
+                if (
+                    any(p in pending for p in (". ", "! ", "? ", ".\n", "!\n", "?\n"))
+                    or (len(pending) >= 24 and pending.rstrip().endswith((".", "!", "?")))
+                ):
+                    split_match = re.match(r"^(.*?[.!?])(?:\s+(.*))?$", pending, re.DOTALL)
+                    if split_match:
+                        ready_sentence = split_match.group(1).strip()
+                        if ready_sentence:
+                            on_sentence(ready_sentence)
+                        consumed = len(split_match.group(1))
+                        # Skip whitespace after sentence end
+                        while consumed < len(pending) and pending[consumed].isspace():
+                            consumed += 1
+                        emitted_tts_len += consumed
+                elif emitted_tts_len == 0 and len(pending) >= 25 and (
+                    any(p in pending for p in (", ", "; ", ",\n", ";\n"))
+                    or (pending.rstrip().endswith((",", ";")) and not re.search(r"\d[,;]$", pending.rstrip()))
+                ):
+                    # First-clause TTS kickoff speeds up time-to-first-audio without chopping later sentences
+                    clause_match = re.match(r"^(.{25,}?[,;])(?:\s+(.*))?$", pending, re.DOTALL)
+                    if clause_match:
+                        ready_clause = clause_match.group(1).strip()
+                        if ready_clause:
+                            on_sentence(ready_clause)
+                        consumed = len(clause_match.group(1))
+                        while consumed < len(pending) and pending[consumed].isspace():
+                            consumed += 1
+                        emitted_tts_len += consumed
 
-        if on_sentence is not None and sentence_buf.strip():
-            on_sentence(sentence_buf.strip())
+        answer = cls._sanitize_model_output("".join(raw_parts), partial=False)
+        if on_sentence is not None and answer and len(answer) > emitted_tts_len:
+            tail_sentence = answer[emitted_tts_len:].strip()
+            if tail_sentence:
+                on_sentence(tail_sentence)
 
-        answer = "".join(full_parts).strip()
-        if on_text_token is not None and answer:
+        if on_text_token is not None and answer and answer != last_ui_clean:
             try:
                 on_text_token(answer)
             except Exception:
@@ -1206,11 +1462,85 @@ class LocalAIEngine:
             lower_q,
         ))
 
+    @staticmethod
+    def _is_explicit_visual_query(user_text: str) -> bool:
+        """Return True when the screen question specifically concerns pixels/graphics/layout rather than plain text."""
+        lower_q = (user_text or "").lower()
+        return bool(re.search(
+            r"\b("
+            r"see\s+(?:the\s+|my\s+)?screen|look\s+at\s+(?:the\s+|my\s+)?screen|"
+            r"game|video|image|photo|picture|pic|thumbnail|chart|graph|diagram|plot|"
+            r"colou?r|icon|logo|layout|design|looks?\s+like|playing|scene|wallpaper|"
+            r"bottom\s+(?:left|right)|top\s+(?:left|right)|(?:left|right)\s+side"
+            r")\b",
+            lower_q,
+        ))
+
+    @staticmethod
+    def _select_relevant_tool_names(user_text: str, include_web: bool = False) -> List[str]:
+        """Intent-gate offline function calling to 2-5 matching tools (or [] for normal Q&A)."""
+        lower_q = (user_text or "").lower()
+        selected: List[str] = []
+
+        def _add(*names: str) -> None:
+            for name in names:
+                if name not in selected:
+                    selected.append(name)
+
+        # Files, folders, local documents, and desktop apps
+        if re.search(
+            r"\b(open|launch|start|find|locate|folder|downloads|documents|desktop|"
+            r"pictures|music|videos|file|pdf|docx|txt|csv|log|resume|report|app|"
+            r"chrome|edge|vscode|notepad|calculator|explorer|powershell)\b",
+            lower_q,
+        ):
+            _add("open_folder", "search_and_open_file", "open_application", "read_document")
+
+        # Web search / browser lookup
+        if re.search(
+            r"\b(youtube|google|browser|website|url|look\s+up|search|web|latest|"
+            r"news|weather|price|score|stock|live)\b",
+            lower_q,
+        ):
+            _add("open_url_or_search")
+            if include_web:
+                _add("web_search")
+
+        # System telemetry, timers, audio/media, display & window layout controls
+        if re.search(
+            r"\b(time|date|battery|cpu|ram|memory|timer|alarm|remind|countdown|"
+            r"lock|minimize|maximize|snap|close\s+window|screenshot|brightness|"
+            r"dark\s+mode|light\s+mode|volume|mute|play|pause|next|previous|track|song)\b",
+            lower_q,
+        ):
+            _add("get_system_info", "set_timer", "system_control")
+
+        # Clipboard, highlighted selection, notes, and macros
+        if re.search(
+            r"\b(clipboard|copied|copy|paste|selection|selected|highlighted|"
+            r"replace|rewrite|note|notes|save|remember|macro|work\s+mode|focus\s+mode)\b",
+            lower_q,
+        ):
+            _add("read_clipboard", "copy_to_clipboard", "read_selection", "replace_selection", "save_note", "run_macro")
+
+        # Screen capture fallback tool (when user explicitly asks to look/check screen mid-task)
+        if re.search(r"\b(screen|window|monitor|display|screenshot|showing)\b", lower_q) and re.search(
+            r"\b(check|see|look|capture|snap|watch)\b", lower_q
+        ):
+            _add("capture_screen_for_vision", "system_control")
+
+        # Cap tool list concisely so prompt prefill stays small even on compound requests
+        if "read" in lower_q and any(ext in lower_q for ext in (".txt", ".pdf", ".docx", ".md", ".csv", "document", "file", "notes")):
+            _add("read_document", "search_and_open_file")
+
+        return selected[:6]
+
     def _answer_screen_with_vision(
         self,
         user_text: str,
         pre_captured_context: Optional[Any] = None,
         focus: str = "active",
+        voice_mode: bool = False,
         on_sentence: Optional[Callable[[str], None]] = None,
         on_text_token: Optional[Callable[[str], None]] = None,
     ) -> Optional[str]:
@@ -1273,13 +1603,13 @@ class LocalAIEngine:
             if not is_followup:
                 self._last_vision_frame = (time.time(), win_title or "Active Window", raw_img_bytes, ocr_txt)
 
-            # Adaptive resolution: 1280px for fine code/errors/small text, 768px for fast general scenes
+            # Adaptive resolution: 896px for fine code/errors/small text, 560px for fast general scenes
             needs_high_detail = any(
                 kw in lower_q
                 for kw in ("small", "tiny", "error", "traceback", "code", "numbers", "detail", "pixel", "zoom", "text")
             )
-            max_dim = 1280 if needs_high_detail else 768
-            jpeg_qual = 86 if needs_high_detail else 82
+            max_dim = 896 if needs_high_detail else 560
+            jpeg_qual = 82 if needs_high_detail else 78
 
             try:
                 from PIL import Image
@@ -1304,17 +1634,15 @@ class LocalAIEngine:
                 text_prompt += f"[Supplemental Screen OCR Text]:\n{ocr_txt}\n\n"
             text_prompt += (
                 f"User question: {user_text}\n"
-                "Describe concisely what you visually see in the screenshot (images, video frame, charts, icons, UI, or exact visible numbers) cleanly."
+                "Summarize cleanly what is visible on the screen in 1-3 clear natural sentences. "
+                "Focus on the main app, content, errors, video, or settings rather than reciting toolbar menu lists."
             )
 
-            max_vis_tokens = max(140, min(280, self._compute_token_budget(user_text)))
+            max_vis_tokens = max(96, min(220, self._compute_token_budget(user_text, voice_mode=voice_mode)))
             vision_messages: List[Dict[str, Any]] = [
                 {
                     "role": "system",
-                    "content": (
-                        "You are AURA, a Windows desktop voice assistant with live screen vision. "
-                        "Answer directly and accurately from the attached screenshot pixels and supplemental OCR text."
-                    ),
+                    "content": STATIC_VISION_SYSTEM_PROMPT,
                 },
             ]
             if is_followup and self._chat_history:
@@ -1359,8 +1687,8 @@ class LocalAIEngine:
                     answer = res["choices"][0]["message"]["content"].strip()
 
             if answer:
-                if answer.startswith(":"):
-                    answer = answer.lstrip(": ").strip()
+                answer = self._sanitize_model_output(answer)
+            if answer:
                 self._chat_history.append({"role": "user", "content": user_text})
                 self._chat_history.append({"role": "assistant", "content": answer})
                 if len(self._chat_history) > 8:
@@ -1372,9 +1700,18 @@ class LocalAIEngine:
         return None
 
     @staticmethod
-    def _compute_token_budget(user_text: str) -> int:
-        """Choose crisp short output budget for commands, or expanded budget for explanations/summaries."""
+    def _compute_token_budget(user_text: str, voice_mode: bool = False) -> int:
+        """Choose crisp short output budget for commands/voice, or expanded budget for summaries/coding."""
         lower_q = (user_text or "").lower()
+        if voice_mode:
+            long_voice_triggers = (
+                "explain", "summarize", "summary", "compare", "steps", "debug",
+                "fix", "code", "draft", "write", "analyze", "describe",
+            )
+            if any(tok in lower_q for tok in long_voice_triggers) or len(lower_q) > 120:
+                return 220
+            return 72
+
         long_triggers = (
             "explain", "summarize", "summary", "compare", "list", "write", "draft",
             "fix", "debug", "analyze", "how to", "steps", "why ", "email", "code", "describe",
@@ -1383,8 +1720,12 @@ class LocalAIEngine:
             return 260
         return 88
 
-    def _prepare_llm_messages(self, user_text: str) -> List[Dict[str, Any]]:
-        """Build KV-cache friendly messages with live date/time/window grounding and long-term memory recall."""
+    def _prepare_llm_messages(
+        self,
+        user_text: str,
+        pre_captured_ocr: Optional[Tuple[str, str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Build 100% static-system KV-cache friendly messages with runtime context inside the user turn."""
         from datetime import datetime
         prompt_text = user_text
         lower_q = user_text.lower()
@@ -1439,7 +1780,19 @@ class LocalAIEngine:
             except Exception:
                 pass
 
-        if self._is_screen_query(user_text):
+        if pre_captured_ocr is not None:
+            win_title, ocr_txt = pre_captured_ocr
+            if ocr_txt:
+                has_screen_context = True
+                self._last_screen_ocr = (win_title, ocr_txt)
+                prompt_text = (
+                    f"[Active Window: '{win_title}']\n"
+                    f"[LIVE SCREEN OCR TEXT]:\n{ocr_txt}\n\n"
+                    f"User question: {user_text}\n"
+                    "Summarize clearly in 1-3 natural sentences what the user is looking at using facts from the screen text above. "
+                    "Do NOT copy raw IDE/browser top menu bar word lists verbatim."
+                )
+        elif self._is_screen_query(user_text):
             try:
                 from ai.system_actions import action_dispatcher
                 ok, win_title, ocr_txt = action_dispatcher.ocr_screen_text(max_chars=2600)
@@ -1448,9 +1801,10 @@ class LocalAIEngine:
                     self._last_screen_ocr = (win_title, ocr_txt)
                     prompt_text = (
                         f"[Active Window: '{win_title}']\n"
-                        f"[Visible Screen OCR Text]:\n{ocr_txt}\n\n"
+                        f"[LIVE SCREEN OCR TEXT]:\n{ocr_txt}\n\n"
                         f"User question: {user_text}\n"
-                        "Answer concisely using ONLY facts from the Visible Screen OCR Text above."
+                        "Summarize clearly in 1-3 natural sentences what the user is looking at using facts from the screen text above. "
+                        "Do NOT copy raw IDE/browser top menu bar word lists verbatim."
                     )
                 elif win_title:
                     has_screen_context = True
@@ -1459,31 +1813,18 @@ class LocalAIEngine:
             except Exception:
                 pass
 
-        # Static system instructions FIRST (maximizes llama.cpp KV prefix reuse across turns)
-        system_prompt = (
-            "You are AURA, a helpful, concise Windows desktop voice assistant running locally offline. "
-            "Answer the user's question directly and factually cleanly in 1-3 short clear sentences. "
-            "Never mention internal system status, debug logs, or say 'I am in offline mode' unless asked."
-        )
-        if has_screen_context:
-            system_prompt += (
-                " LIVE SCREEN OCR TEXT IS ATTACHED BELOW from the user's open window. "
-                "Answer directly from that attached screen text (including exact numbers, views, titles, or errors shown). "
-                "NEVER claim you do not have access to or cannot see the user's screen."
-            )
-
-        # Live runtime grounding (date, weekday, time, foreground window) placed after static prefix
-        sys_content = system_prompt
+        # Dynamic context (clock, foreground window, recalled FTS5 memory) goes inside the user turn
+        # so messages[0]["content"] remains 100% static for llama.cpp KV-prefix reuse across turns.
+        user_header_parts: List[str] = []
         if not is_pure_greeting:
             now = datetime.now()
             runtime_ctx = f"[Current Local Date/Time: {now.strftime('%A, %B %d, %Y at %I:%M %p')}"
             if active_win:
                 runtime_ctx += f" | Active Window: {active_win[:70]}"
             runtime_ctx += "]"
-            sys_content = f"{system_prompt}\n{runtime_ctx}"
+            user_header_parts.append(runtime_ctx)
 
         # Persistent SQLite FTS5 long-term memory recall for non-trivial queries
-        memory_block = ""
         if len(lower_q) >= 12 and not has_screen_context and not is_pure_greeting:
             try:
                 from history.memory_store import memory_store
@@ -1495,14 +1836,17 @@ class LocalAIEngine:
                             lines.append(f"- Saved note: {item['answer'][:160]}")
                         else:
                             lines.append(f"- Past Q: {item['question'][:90]} -> A: {item['answer'][:140]}")
-                    memory_block = "[Recalled Memory]:\n" + "\n".join(lines)
+                    user_header_parts.append("[Recalled Memory]:\n" + "\n".join(lines))
             except Exception:
                 pass
+
+        if user_header_parts:
+            prompt_text = "\n".join(user_header_parts) + "\n\n" + prompt_text
 
         messages: List[Dict[str, Any]] = [
             {
                 "role": "system",
-                "content": sys_content + (f"\n{memory_block}" if memory_block else ""),
+                "content": STATIC_SYSTEM_PROMPT,
             }
         ]
         if self._chat_history and not has_screen_context:
@@ -1515,16 +1859,48 @@ class LocalAIEngine:
         user_text: str,
         on_sentence: Optional[Callable[[str], None]] = None,
         on_text_token: Optional[Callable[[str], None]] = None,
+        voice_mode: bool = False,
     ) -> Optional[str]:
-        """Generate a direct, accurate offline answer using Vision, multi-step tool calls, or local LLM."""
-        if self._is_screen_query(user_text):
-            vision_answer = self._answer_screen_with_vision(
-                user_text,
-                on_sentence=on_sentence,
-                on_text_token=on_text_token,
-            )
-            if vision_answer:
-                return vision_answer
+        """Generate a direct, accurate offline answer using OCR-first hybrid routing, trimmed tools, or Vision."""
+        pre_captured_ocr: Optional[Tuple[str, str]] = None
+        is_screen = self._is_screen_query(user_text)
+
+        if is_screen:
+            if self._is_explicit_visual_query(user_text) or self._is_visual_followup(user_text):
+                vision_answer = self._answer_screen_with_vision(
+                    user_text,
+                    voice_mode=voice_mode,
+                    on_sentence=on_sentence,
+                    on_text_token=on_text_token,
+                )
+                if vision_answer:
+                    return vision_answer
+            elif self._should_use_vision():
+                # OCR-first hybrid screen routing: skip expensive Vision patch encoding when WinRT OCR
+                # already extracted rich readable text (code, terminals, settings, chats, errors).
+                try:
+                    from ai.system_actions import action_dispatcher
+                    lower_q = (user_text or "").lower()
+                    cap_focus = "full" if any(w in lower_q for w in ("full screen", "entire screen", "desktop")) else "active"
+                    ok, win_title, raw_img_bytes = action_dispatcher.capture_screen_context(focus=cap_focus)
+                    ocr_txt = ""
+                    if ok and raw_img_bytes:
+                        ocr_txt = (action_dispatcher._run_winrt_ocr_bytes(raw_img_bytes, max_chars=2600) or "").strip()
+                    cleaned_ocr = action_dispatcher._clean_ocr_preview(ocr_txt, max_len=2600) if ocr_txt else ""
+                    if len(cleaned_ocr) >= 40 and len(cleaned_ocr.split()) >= 5:
+                        pre_captured_ocr = (win_title or "Active Window", ocr_txt)
+                    elif ok and raw_img_bytes:
+                        vision_answer = self._answer_screen_with_vision(
+                            user_text,
+                            pre_captured_context={"ok": True, "window_title": win_title, "image_bytes": raw_img_bytes, "ocr_text": ocr_txt},
+                            voice_mode=voice_mode,
+                            on_sentence=on_sentence,
+                            on_text_token=on_text_token,
+                        )
+                        if vision_answer:
+                            return vision_answer
+                except Exception:
+                    pass
 
         if self._llm_model is None and self._vision_model is None:
             if not self.load_llm():
@@ -1535,7 +1911,7 @@ class LocalAIEngine:
         if active_model is None:
             return None
 
-        token_budget = self._compute_token_budget(user_text)
+        token_budget = self._compute_token_budget(user_text, voice_mode=voice_mode)
 
         try:
             with active_lock:
@@ -1543,31 +1919,37 @@ class LocalAIEngine:
                 if active_model is None:
                     return None
 
-                messages: List[Dict[str, Any]] = self._prepare_llm_messages(user_text)
+                messages: List[Dict[str, Any]] = self._prepare_llm_messages(
+                    user_text,
+                    pre_captured_ocr=pre_captured_ocr,
+                )
 
-                # Dynamic OpenAI/Qwen tool calling for actionable/contextual requests (skip pure greetings)
+                # Intent-gate tool schemas so normal factual Q&A skips tool prefill & blocking pass completely
                 is_greeting = bool(re.match(
                     r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|nice\s+to\s+meet\s+you|"
                     r"pleasure\s+to\s+meet\s+you|how\s+are\s+you|thank(?:s|\s+you)(?:\s+very\s+much)?)[.!?\s]*$",
                     user_text.strip(),
                     re.IGNORECASE,
                 ))
-                use_tools = (
-                    not is_greeting
-                    and not getattr(self, "_last_screen_ocr", None)
-                    and not self._is_screen_query(user_text)
-                )
+                try:
+                    from settings.settings_manager import settings_manager
+                    allow_web = bool(settings_manager.get("ai.offline_web_search", False))
+                except Exception:
+                    allow_web = False
+
+                relevant_names: List[str] = []
+                if not is_greeting and not getattr(self, "_last_screen_ocr", None) and not is_screen:
+                    relevant_names = self._select_relevant_tool_names(user_text, include_web=allow_web)
+
                 answer = ""
 
-                if use_tools:
+                if relevant_names:
                     try:
                         from ai.system_actions import action_dispatcher
-                        try:
-                            from settings.settings_manager import settings_manager
-                            allow_web = bool(settings_manager.get("ai.offline_web_search", False))
-                        except Exception:
-                            allow_web = False
-                        tool_schemas = action_dispatcher.get_openai_tool_schemas(include_web=allow_web)
+                        tool_schemas = action_dispatcher.get_openai_tool_schemas(
+                            include_web=allow_web,
+                            tool_names=relevant_names,
+                        )
 
                         # Up to 3 chained tool rounds preserving structured tool_calls history
                         for _round in range(3):
@@ -1581,8 +1963,9 @@ class LocalAIEngine:
                             msg = tool_res["choices"][0]["message"]
                             tool_calls, stripped = self._extract_tool_calls(msg)
                             if not tool_calls:
-                                if stripped:
-                                    answer = stripped
+                                clean_final = self._sanitize_model_output(stripped)
+                                if clean_final:
+                                    answer = clean_final
                                     self._emit_buffered_sentences(answer, on_sentence, on_text_token)
                                 break
 
@@ -1594,6 +1977,7 @@ class LocalAIEngine:
                                     vis_reply = self._answer_screen_with_vision(
                                         user_text,
                                         pre_captured_context=exec_out,
+                                        voice_mode=voice_mode,
                                         on_sentence=on_sentence,
                                         on_text_token=on_text_token,
                                     )
@@ -1641,7 +2025,7 @@ class LocalAIEngine:
                                     max_tokens=token_budget,
                                     temperature=0.2,
                                 )
-                                answer = follow["choices"][0]["message"]["content"].strip()
+                                answer = self._sanitize_model_output(follow["choices"][0]["message"]["content"].strip())
                     except TypeError:
                         # Mock / older handler that does not accept tools= kwarg -> fall through to classic call
                         answer = ""
@@ -1668,6 +2052,8 @@ class LocalAIEngine:
                         answer = result["choices"][0]["message"]["content"].strip()
 
                 if answer:
+                    answer = self._sanitize_model_output(answer, partial=False)
+                if answer:
                     screen_info = getattr(self, "_last_screen_ocr", None)
                     self._last_screen_ocr = None
                     if screen_info:
@@ -1675,7 +2061,7 @@ class LocalAIEngine:
                         ans_low = answer.lower()
                         if any(bad in ans_low for bad in ("cannot access", "can't access", "do not have access", "don't have access", "currently offline", "cannot see your screen")):
                             if ocr_txt:
-                                preview = " ".join(ocr_txt.split())[:220]
+                                preview = action_dispatcher._clean_ocr_preview(ocr_txt, max_len=200)
                                 answer = f"On '{win_title}', I see: {preview}"
                             else:
                                 answer = f"Your active window is '{win_title}', but no readable text was detected."
@@ -1703,13 +2089,14 @@ class LocalAIEngine:
 
         clean_text = user_text.strip().lower()
 
-        try:
-            from ai.system_actions import action_dispatcher
-            action_result = action_dispatcher.parse_and_execute(user_text)
-            if action_result:
-                return action_result
-        except Exception as ae:
-            logger.error("Error checking system actions: %s", ae)
+        if not self._is_screen_query(user_text):
+            try:
+                from ai.system_actions import action_dispatcher
+                action_result = action_dispatcher.parse_and_execute(user_text)
+                if action_result:
+                    return action_result
+            except Exception as ae:
+                logger.error("Error checking system actions: %s", ae)
 
         math_result = self._solve_math(clean_text)
         if math_result is not None:
@@ -1817,8 +2204,8 @@ class LocalAIEngine:
                 from ai.system_actions import action_dispatcher
                 ok, win_title, ocr_txt = action_dispatcher.ocr_screen_text(max_chars=400)
                 if ok and ocr_txt:
-                    preview = " ".join(ocr_txt.split())[:220]
-                    return f"On '{win_title}', your screen shows: {preview}"
+                    preview = action_dispatcher._clean_ocr_preview(ocr_txt, max_len=200)
+                    return f"On '{win_title}', I see: {preview}"
             except Exception:
                 pass
 
@@ -1984,10 +2371,11 @@ class LocalAIEngine:
         audio_bytes: bytes,
         on_chunk: Optional[Callable[[bytes], None]] = None,
         on_text_token: Optional[Callable[[str], None]] = None,
+        on_question_transcribed: Optional[Callable[[str], None]] = None,
     ) -> Tuple[str, str, bytes]:
         """
         Execute a complete end-to-end offline turn with progressive sentence & text streaming:
-        1. Local STT (Whisper base.en) -> user query text
+        1. Local STT (Whisper base.en) -> user query text (emitted early to UI before LLM runs)
         2. Agentic Actions / Math -> immediate reply, OR Qwen2.5 LLM streaming tokens & sentences
         3. Piper Neural ONNX TTS synthesizes each sentence cleanly to 24kHz PCM as it finishes
         Returns (user_text, assistant_text, full_pcm_audio).
@@ -1995,6 +2383,11 @@ class LocalAIEngine:
         user_text = self.transcribe(audio_bytes)
         if not user_text:
             return "", "", b""
+        if on_question_transcribed is not None:
+            try:
+                on_question_transcribed(user_text)
+            except Exception:
+                pass
         _, assistant_text, full_pcm = self.process_text_query(
             user_text,
             speak=True,
@@ -2020,11 +2413,12 @@ class LocalAIEngine:
         clean_text = user_text.strip().lower()
 
         fast_reply: Optional[str] = None
-        try:
-            from ai.system_actions import action_dispatcher
-            fast_reply = action_dispatcher.parse_and_execute(user_text)
-        except Exception as ae:
-            logger.error("Error checking system actions: %s", ae)
+        if not self._is_screen_query(user_text):
+            try:
+                from ai.system_actions import action_dispatcher
+                fast_reply = action_dispatcher.parse_and_execute(user_text)
+            except Exception as ae:
+                logger.error("Error checking system actions: %s", ae)
 
         if fast_reply is None:
             fast_reply = self._solve_math(clean_text)
@@ -2059,6 +2453,7 @@ class LocalAIEngine:
             user_text,
             on_sentence=_on_sentence if (speak and on_chunk) else None,
             on_text_token=on_text_token,
+            voice_mode=speak,
         )
 
         if assistant_text:

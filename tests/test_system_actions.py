@@ -500,7 +500,9 @@ def test_offline_gpu_tool_calling_vision_and_eviction(monkeypatch):
         def create_chat_completion(self, messages, **kwargs):
             self.calls.append((messages, kwargs))
             if len(self.calls) == 1:
-                assert "tools" in kwargs and len(kwargs["tools"]) >= 12
+                assert "tools" in kwargs and 1 <= len(kwargs["tools"]) <= 5
+                tool_names = {t["function"]["name"] for t in kwargs["tools"]}
+                assert "system_control" in tool_names
                 return {
                     "choices": [{
                         "message": {
@@ -569,15 +571,22 @@ def test_phase1_phase2_phase3_optimizations(tmp_path):
     from settings.settings_manager import settings_manager
     import ai.local_engine as local_mod
 
-    # 1. Live Date/Time + Active App Grounding + Adaptive max_tokens
+    # 1. Static System Prefix KV Cache + User-Header Date/Time/Window Grounding + Adaptive max_tokens
     eng = LocalAIEngine()
     with patch.object(action_dispatcher, "get_active_window_title", return_value="Visual Studio Code"):
         msgs = eng._prepare_llm_messages("Explain why this error occurs")
+    with patch.object(action_dispatcher, "get_active_window_title", return_value="Terminal"):
+        msgs2 = eng._prepare_llm_messages("What is TCP?")
     sys_msg = msgs[0]["content"]
-    assert "Current Local Date/Time:" in sys_msg
-    assert "Visual Studio Code" in sys_msg
+    usr_msg = msgs[-1]["content"]
+    assert msgs[0]["content"] == msgs2[0]["content"]  # 100% static prefix for llama.cpp KV reuse
+    assert "Current Local Date/Time:" in usr_msg
+    assert "Visual Studio Code" in usr_msg
+    assert "Current Local Date/Time:" not in sys_msg
     assert eng._compute_token_budget("open downloads") == 88
     assert eng._compute_token_budget("Explain why my script failed") == 260
+    assert eng._compute_token_budget("how are you", voice_mode=True) == 72
+    assert eng._compute_token_budget("summarize my notes", voice_mode=True) == 220
 
     # 2. Silero VAD filter + Dynamic Active Window STT conditioning
     class FakeWhisper:
@@ -830,6 +839,167 @@ def test_all_seven_aura_upgrades(tmp_path):
     med.close()
 
     assert (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml").exists()
+
+
+def test_clean_answer_streaming_and_read_screen_summary(qapp):
+    """Verify <think>/<tool_call>/ReAct noise never leaks while streaming and read-screen summarizes cleanly."""
+    from unittest.mock import MagicMock
+    from ai.local_engine import LocalAIEngine
+    from ai.system_actions import SystemActionDispatcher, action_dispatcher
+    from controllers.push_to_talk import AssistantState
+    from ui.main_window import MainWindow
+
+    # 1. Streaming sanitization suppresses <think>, <tool_call>, and partial tags
+    assert LocalAIEngine._sanitize_model_output("<think>internal notes</think>The answer is 42.") == "The answer is 42."
+    assert LocalAIEngine._sanitize_model_output("<think>still thinking", partial=True) == ""
+    assert LocalAIEngine._sanitize_model_output("<tool_call>{\"name\":\"open_app\"}</tool_call>Done.", partial=False) == "Done."
+    assert LocalAIEngine._sanitize_model_output("Thought: check cpu\n\nCPU usage is 12%.") == "CPU usage is 12%."
+
+    # Streaming chunk filter holds back reasoning and only emits clean answer prose
+    chunks = [
+        {"choices": [{"delta": {"content": "<think>"}}]},
+        {"choices": [{"delta": {"content": "let me think about this..."}}]},
+        {"choices": [{"delta": {"content": "</think>"}}]},
+        {"choices": [{"delta": {"content": "You have Antigravity settings open."}}]},
+    ]
+    fake_model = MagicMock()
+    fake_model.create_chat_completion.return_value = iter(chunks)
+    streamed_tokens = []
+    streamed_sentences = []
+    final = LocalAIEngine._stream_completion_chunks(
+        fake_model,
+        messages=[{"role": "user", "content": "read my screen"}],
+        on_sentence=streamed_sentences.append,
+        on_text_token=streamed_tokens.append,
+    )
+    assert final == "You have Antigravity settings open."
+    assert all("<think>" not in tok and "let me think" not in tok for tok in streamed_tokens)
+    assert streamed_sentences == ["You have Antigravity settings open."]
+
+    # 2. Clean OCR preview strips IDE menu bar noise
+    noisy = "File Edit Selection View Go Run Terminal Help\nAntigravity Settings\nModels: Gemini 4 active"
+    cleaned = SystemActionDispatcher._clean_ocr_preview(noisy)
+    assert "File Edit Selection" not in cleaned
+    assert "Antigravity Settings" in cleaned
+
+    # 3. 'read my screen' skips raw parse_and_execute in process_text_query and summarizes cleanly via LLM
+    eng = LocalAIEngine()
+    eng._llm_model = MagicMock()
+    eng._llm_model.create_chat_completion.return_value = {
+        "choices": [{"message": {"content": "The Antigravity IDE Models settings panel is open on screen."}}]
+    }
+    eng._loaded_llm_tier = ""
+    with patch.object(action_dispatcher, "ocr_screen_text", return_value=(True, "Antigravity Settings", noisy)):
+        _, ans, _ = eng.process_text_query("read my screen.", speak=False)
+    assert "Antigravity IDE" in ans
+    assert "File Edit Selection" not in ans
+
+    # 4. MainWindow set_question_text never clobbers already-streamed prose with 'Thinking...'
+    mock_ctrl = MagicMock()
+    mock_ctrl.current_state = AssistantState.PROCESSING
+    mock_ctrl.status_message = "Thinking..."
+    mock_ctrl.is_ready.return_value = True
+    mock_ctrl.shortcut_manager = MagicMock()
+    mock_ctrl.shortcut_manager.get_trigger_display.return_value = "F8"
+
+    win = MainWindow(controller=mock_ctrl)
+    try:
+        win.stream_answer_text("You have Settings open.")
+        win.set_question_text("read my screen.")
+        assert "Thinking..." not in win.a_text_lbl.text()
+        assert "You have Settings open." in win._raw_answer_text
+    finally:
+        win.close()
+
+
+def test_offline_latency_optimizations(tmp_path):
+    """Verify intent-gated tool trimming, OCR-first hybrid routing, flash_attn/Q8 KV, 560/896 Vision scaling, and clause TTS streaming."""
+    import io
+    import base64
+    from PIL import Image
+    from unittest.mock import MagicMock
+    from ai.local_engine import LocalAIEngine, STATIC_SYSTEM_PROMPT
+
+    # 1. Intent-gate tool schemas: normal Q&A sends NO tools; actions attach only 2-5 relevant tools
+    assert LocalAIEngine._select_relevant_tool_names("What is photosynthesis?") == []
+    assert LocalAIEngine._select_relevant_tool_names("Explain TCP congestion control") == []
+    vol_tools = LocalAIEngine._select_relevant_tool_names("Turn volume up to 70")
+    assert 1 <= len(vol_tools) <= 4 and "system_control" in vol_tools
+
+    # Normal factual Q&A bypasses synchronous tools pass and streams directly
+    eng = LocalAIEngine()
+    seen_kwargs = []
+
+    class FakeStreamLLM:
+        def create_chat_completion(self, messages, **kwargs):
+            seen_kwargs.append((messages, kwargs))
+            assert "tools" not in kwargs
+            return iter([
+                {"choices": [{"delta": {"content": "Photosynthesis converts sunlight into chemical energy, "}}]},
+                {"choices": [{"delta": {"content": "keeping plants alive."}}]},
+            ])
+
+    eng._llm_model = FakeStreamLLM()
+    eng._loaded_llm_tier = "4B-Balanced"
+    clauses = []
+    reply = eng._generate_llm_response(
+        "What is photosynthesis?",
+        on_sentence=clauses.append,
+        voice_mode=True,
+    )
+    assert "Photosynthesis converts sunlight into chemical energy," in clauses
+    assert "keeping plants alive." in reply
+    assert seen_kwargs[0][0][0]["content"] == STATIC_SYSTEM_PROMPT
+
+    # 2. OCR-first hybrid routing skips Vision image encoding when plain screen OCR is rich
+    eng2 = LocalAIEngine()
+    fake_text_llm = MagicMock()
+    fake_text_llm.create_chat_completion.return_value = {
+        "choices": [{"message": {"content": "Pytest shows 11 tests passing in Terminal."}}]
+    }
+    fake_vis_llm = MagicMock()
+    eng2._llm_model = fake_text_llm
+    eng2._vision_model = fake_vis_llm
+    eng2._loaded_llm_tier = "4B-Balanced"
+
+    rich_ocr = "pytest cloudrun/tests -v\ncollected 11 items\n11 passed, 1 warning in 6.44s"
+    with patch.object(action_dispatcher, "capture_screen_context", return_value=(True, "PowerShell", b"fakejpg")), \
+         patch.object(action_dispatcher, "_run_winrt_ocr_bytes", return_value=rich_ocr):
+        out = eng2._generate_llm_response("read my screen error output")
+    assert "11 tests passing" in out
+    assert fake_vis_llm.create_chat_completion.call_count == 0
+    assert fake_text_llm.create_chat_completion.call_count == 1
+
+    # 3. Vision resizes down to 560px (general) / 896px (detail) when image encoding IS used
+    big_img = Image.new("RGB", (1920, 1080), color=(30, 30, 50))
+    buf = io.BytesIO()
+    big_img.save(buf, format="JPEG")
+    big_jpeg = buf.getvalue()
+
+    captured_dims = []
+
+    def inspect_vis_msgs(messages, **kwargs):
+        img_url = messages[-1]["content"][0]["image_url"]["url"]
+        raw = base64.b64decode(img_url.split(",", 1)[1])
+        with Image.open(io.BytesIO(raw)) as resized:
+            captured_dims.append(max(resized.width, resized.height))
+        return {"choices": [{"message": {"content": "Dark game screen."}}]}
+
+    eng2._vision_model = MagicMock(side_effect=None)
+    eng2._vision_model.create_chat_completion.side_effect = inspect_vis_msgs
+    with patch.object(action_dispatcher, "capture_screen_context", return_value=(True, "Game", big_jpeg)), \
+         patch.object(action_dispatcher, "_run_winrt_ocr_bytes", return_value=""):
+        eng2._answer_screen_with_vision("See my screen and tell me what game is showing")
+        eng2._answer_screen_with_vision("See small error code text on screen")
+    assert captured_dims == [560, 896]
+
+    # 4. _build_llama_init_kwargs enables flash_attn, Q8 KV cache (8), and n_ctx=2048 on GPU
+    fake_mod = MagicMock(GGML_TYPE_Q8_0=8)
+    kw = LocalAIEngine._build_llama_init_kwargs(fake_mod, "m.gguf", n_ctx=2048, threads=4, n_gpu_layers=-1)
+    assert kw["n_ctx"] == 2048
+    assert kw["flash_attn"] is True
+    assert kw["type_k"] == 8 and kw["type_v"] == 8
+
 
 
 

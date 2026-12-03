@@ -88,7 +88,8 @@ class PushToTalkController:
     def _set_state(self, state: AssistantState, message: str = ""):
         # Manage processing watchdog timer
         if state == AssistantState.PROCESSING:
-            self._start_processing_watchdog(12.0)
+            timeout = 20.0 if settings_manager.get("ai.engine_mode", "cloud") == "cloud" else 12.0
+            self._start_processing_watchdog(timeout)
         else:
             self._cancel_processing_watchdog()
 
@@ -150,21 +151,20 @@ class PushToTalkController:
         # Wake session immediately if it was in idle sleep (80/20 Optimization #1)
         self.session_manager.wake_session()
 
-        # Check if Gemini session is connected
+        # Check if Gemini session is connected; capture audio cleanly while reconnecting
         if not self.session_manager.is_ready():
             if not self.session_manager.credential_manager.is_api_key_configured():
                 self._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
                 return
-            else:
-                self._set_state(AssistantState.RECONNECTING, "Connecting to Gemini...")
-                self.session_manager.start()
+            self.session_manager.start()
 
         # Transition state to LISTENING before activating microphone capture
         self._set_state(AssistantState.LISTENING, "Listening...")
         self.chime_player.play_activation()
 
         # Prepare AI session and microphone for new turn
-        self.session_manager.start_new_turn()
+        if self.session_manager.is_ready():
+            self.session_manager.start_new_turn()
         self.microphone.start_recording_turn()
 
         # Pre-roll chunks were drained into stream_buffer by start_recording_turn
@@ -215,7 +215,30 @@ class PushToTalkController:
             ).start()
             return
 
-        # 3. Cloud Mode: Enable response acceptance and send turn completion signal
+        # 3. Cloud Mode: Wait for handshake if waking from standby, else send end_of_turn immediately
+        if not self.session_manager.is_ready():
+            self._set_state(AssistantState.PROCESSING, "Connecting to Gemini...")
+
+            def _delayed_cloud_send():
+                try:
+                    wait_fn = getattr(self.session_manager, "wait_until_ready", None)
+                    ready = bool(wait_fn(5.0)) if callable(wait_fn) else self.session_manager.is_ready()
+                    if not ready:
+                        self._set_state(AssistantState.ERROR, "Gemini Offline — Check Internet/Key")
+                        return
+                    self.session_manager.start_new_turn()
+                    for idx in range(0, len(total_pcm_bytes), 3200):
+                        self.session_manager.send_audio_chunk(total_pcm_bytes[idx:idx + 3200])
+                    self.session_manager.enable_response_acceptance()
+                    self.session_manager.signal_end_of_turn()
+                    self._set_state(AssistantState.PROCESSING, "Thinking...")
+                except Exception as ex:
+                    logger.error("Failed delayed Cloud audio send: %s", ex)
+                    self._set_state(AssistantState.ERROR, "Cloud Connection Error")
+
+            threading.Thread(target=_delayed_cloud_send, daemon=True, name="AURA_CloudWakeSend").start()
+            return
+
         self.session_manager.enable_response_acceptance()
         self.session_manager.signal_end_of_turn()
         self._set_state(AssistantState.PROCESSING, "Thinking...")
@@ -238,10 +261,19 @@ class PushToTalkController:
                 if partial_text and self.on_answer_streaming:
                     self.on_answer_streaming(partial_text)
 
+            question_sent = [False]
+
+            def _on_local_question(q_text: str):
+                if q_text and not question_sent[0]:
+                    question_sent[0] = True
+                    if self.on_question_transcribed:
+                        self.on_question_transcribed(q_text)
+
             user_text, assistant_text, pcm_audio = self.local_engine.process_turn(
                 pcm_bytes,
                 on_chunk=_on_local_chunk,
                 on_text_token=_on_local_text_token,
+                on_question_transcribed=_on_local_question,
             )
             if not user_text or not assistant_text:
                 logger.info("Local STT yielded empty transcript or no response.")
@@ -250,8 +282,8 @@ class PushToTalkController:
 
             logger.info("Local Turn: User='%s' -> Assistant='%s'", user_text, assistant_text)
 
-            # Notify UI
-            if self.on_question_transcribed:
+            # Ensure UI has question if custom mock didn't invoke callback
+            if not question_sent[0] and self.on_question_transcribed:
                 self.on_question_transcribed(user_text)
             if self.on_answer_transcribed:
                 self.on_answer_transcribed(assistant_text)
@@ -292,13 +324,40 @@ class PushToTalkController:
 
         engine_mode = settings_manager.get("ai.engine_mode", "cloud")
         if engine_mode == "cloud":
-            if not self.session_manager.is_ready():
-                self.session_manager.reconnect()
-            if self.session_manager.send_text_query(clean, silent=not speak):
+            if self.session_manager.is_ready() and self.session_manager.send_text_query(clean, silent=not speak):
                 self._set_state(AssistantState.PROCESSING, "Thinking...")
                 return
-            # Fallback to local text reasoning if cloud session is offline/unconfigured
-            logger.info("Cloud session not ready for text query; falling back to local text engine.")
+
+            self._set_state(AssistantState.PROCESSING, "Connecting to Gemini...")
+
+            def _cloud_text_worker():
+                try:
+                    wait_fn = getattr(self.session_manager, "wait_until_ready", None)
+                    ready = bool(wait_fn(5.0)) if callable(wait_fn) else self.session_manager.is_ready()
+                    if ready and self.session_manager.send_text_query(clean, silent=not speak):
+                        self._set_state(AssistantState.PROCESSING, "Thinking...")
+                        return
+
+                    # Cloud REST fallback with full desktop & screen vision tool execution
+                    ans = self._run_cloud_rest_fallback(clean)
+                    if ans:
+                        if self.on_answer_transcribed:
+                            self.on_answer_transcribed(ans)
+                        try:
+                            from history.history_manager import history_manager
+                            history_manager.add_entry(question=clean, answer=ans)
+                        except Exception:
+                            pass
+                        self._set_state(AssistantState.IDLE, "Ready")
+                        return
+
+                    self._set_state(AssistantState.ERROR, "Gemini Unavailable. Check Key/Network.")
+                except Exception as ex:
+                    logger.error("Cloud typed query error: %s", ex, exc_info=True)
+                    self._set_state(AssistantState.ERROR, "Cloud Query Error")
+
+            threading.Thread(target=_cloud_text_worker, daemon=True, name="AURA_CloudTextThread").start()
+            return
 
         self._set_state(AssistantState.PROCESSING, "Thinking..." if not speak else "Thinking locally...")
 
@@ -412,8 +471,59 @@ class PushToTalkController:
         if self._state in (AssistantState.SPEAKING, AssistantState.PROCESSING):
             self._set_state(AssistantState.IDLE, "Ready")
 
+    def _run_cloud_rest_fallback(self, prompt_text: str) -> Optional[str]:
+        """Fallback Gemini REST text + multimodal tool loop when Live WebSocket is unavailable."""
+        api_key = self.session_manager.credential_manager.get_api_key()
+        if not api_key:
+            return None
+        try:
+            from google import genai
+            from google.genai import types
+            from ai.system_actions import action_dispatcher
+            from ai.prompt_config import build_system_instruction
+
+            client = genai.Client(api_key=api_key)
+            cfg = types.GenerateContentConfig(
+                system_instruction=build_system_instruction(),
+                tools=[action_dispatcher.get_gemini_tool_declarations()],
+                temperature=0.2,
+                max_output_tokens=400,
+            )
+            contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt_text)])]
+
+            for _ in range(3):
+                resp = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=contents,
+                    config=cfg,
+                )
+                fcs = getattr(resp, "function_calls", None) or []
+                if not fcs:
+                    txt = (getattr(resp, "text", None) or "").strip()
+                    return txt or None
+
+                cand = resp.candidates[0] if getattr(resp, "candidates", None) else None
+                if cand and cand.content:
+                    contents.append(cand.content)
+
+                tool_parts = []
+                for fc in fcs:
+                    out = action_dispatcher.execute_tool_call(fc.name, dict(fc.args or {}))
+                    img_bytes = out.pop("_image_bytes", None) if isinstance(out, dict) else None
+                    tool_parts.append(types.Part.from_function_response(name=fc.name, response=out))
+                    if img_bytes:
+                        tool_parts.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+                contents.append(types.Content(role="user", parts=tool_parts))
+        except Exception as rest_err:
+            logger.warning("Cloud REST fallback failed: %s", rest_err)
+        return None
+
     def _on_connection_state_changed(self, conn_state: str, detail: str):
         """Invoked by GeminiSessionManager when WebSocket state changes."""
+        if conn_state == "TOOL_ACTIVE":
+            if self._state == AssistantState.PROCESSING:
+                self._start_processing_watchdog(20.0)
+            return
         if conn_state == "CONNECTED":
             if self._state in (AssistantState.RECONNECTING, AssistantState.ERROR):
                 self._set_state(AssistantState.IDLE, "Ready")

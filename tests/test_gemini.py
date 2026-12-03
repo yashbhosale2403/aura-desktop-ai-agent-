@@ -199,3 +199,52 @@ def test_legacy_gemini_model_auto_migration(tmp_path):
     storage.save({"ai": {"model": "gemini-3.8-live", "engine_mode": "cloud"}})
     mgr2 = SettingsManager(storage=storage)
     assert mgr2.get("ai.model") == "gemini-2.5-flash-native-audio-latest"
+
+
+def test_cloud_manual_vad_and_fifo_turn_gating():
+    """Verify manual PTT VAD config, send_client_content text dispatch, and FIFO turn-gating."""
+    import asyncio
+    from unittest.mock import patch, AsyncMock
+    from ai.gemini_live import GeminiLiveSession
+    from ai.session_manager import GeminiSessionManager
+    from security.credential_manager import CredentialManager
+
+    cfg = build_live_config()
+    assert cfg.realtime_input_config is not None
+    assert cfg.realtime_input_config.automatic_activity_detection is not None
+    assert cfg.realtime_input_config.automatic_activity_detection.disabled is True
+
+    # Verify GeminiSessionManager.enable_response_acceptance schedules onto the event loop in FIFO order
+    player = MagicMock()
+    player.is_playing.return_value = False
+    rc = ResponseController(audio_player=player)
+    cred = MagicMock(spec=CredentialManager)
+    sm = GeminiSessionManager(rc, cred)
+    loop_mock = MagicMock()
+    loop_mock.is_running.return_value = True
+    live_mock = MagicMock()
+    sm._loop = loop_mock
+    sm._live_session = live_mock
+
+    sm.start_new_turn(is_text_query=True)
+    sm.enable_response_acceptance()
+    scheduled_fns = [c.args[0] for c in loop_mock.call_soon_threadsafe.call_args_list]
+    assert scheduled_fns == [live_mock.start_new_turn, live_mock.enable_response_acceptance]
+
+    # Verify text_query uses send_client_content(turn_complete=True) instead of timed-out realtime_input(text=...)
+    async def _check_text_send():
+        sess = GeminiLiveSession(api_key="k", response_controller=rc)
+        sess._is_connected = True
+        sess._running = True
+        sess._current_turn_id = 1
+        fake_ws = MagicMock()
+        fake_ws.send_client_content = AsyncMock()
+        sess._session = fake_ws
+        await sess._audio_send_queue.put(("text_query", "Hello screen", 1))
+        await sess._audio_send_queue.put(None)
+        await sess._send_loop()
+        fake_ws.send_client_content.assert_awaited_once()
+        kw = fake_ws.send_client_content.call_args.kwargs
+        assert kw.get("turn_complete") is True
+
+    asyncio.run(_check_text_send())

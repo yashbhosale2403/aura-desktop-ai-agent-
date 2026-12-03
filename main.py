@@ -23,9 +23,23 @@ except ImportError:
     import types
     sys.modules["unittest"] = types.ModuleType("unittest")
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
 from diagnostics.logging_config import setup_logging
+
+
+def _quick_mutex_exists() -> bool:
+    """Fast zero-Qt check so duplicate clicks skip Win32 pre-splash."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        SYNCHRONIZE = 0x00100000
+        h = ctypes.windll.kernel32.OpenMutexW(SYNCHRONIZE, False, "Local\\AURA_SingleInstanceMutex")
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def main():
@@ -36,6 +50,23 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
     except Exception:
         pass
+
+    is_silent_startup = any(
+        arg.lower() in ("--startup", "--minimized", "-minimized", "-startup", "/startup")
+        for arg in sys.argv[1:]
+    )
+
+    presplash = None
+    if not is_silent_startup and not _quick_mutex_exists():
+        try:
+            from ui.win32_presplash import Win32PreSplash
+            presplash = Win32PreSplash()
+            presplash.start(timeout=0.20)
+        except Exception:
+            presplash = None
+
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
 
     # Setup structured rotating logging
     logger = setup_logging()
@@ -58,6 +89,8 @@ def main():
     # Quick check: if an existing instance is already running, tell it to show and exit cleanly
     from app.single_instance import SingleInstanceGuard
     if SingleInstanceGuard.notify_existing_instance():
+        if presplash is not None:
+            presplash.close()
         logger.info("Signaled active AURA instance to focus window. Exiting duplicate process.")
         sys.exit(0)
 
@@ -68,25 +101,32 @@ def main():
         SingleInstanceGuard.cleanup_ghost_instances()
         guard.release()
         if guard.is_already_running():
+            if presplash is not None:
+                presplash.close()
             logger.error("Could not acquire mutex after ghost cleanup.")
             sys.exit(1)
 
     app_instance = None
     splash = None
-    is_silent_startup = any(
-        arg.lower() in ("--startup", "--minimized", "-minimized", "-startup", "/startup")
-        for arg in sys.argv[1:]
-    )
 
     if not is_silent_startup:
         try:
             from ui.splash_window import SplashWindow
             splash = SplashWindow()
             splash.show_centered()
+            if presplash is not None:
+                presplash.close()
+                presplash = None
             splash.set_progress(6, "Loading settings & security vault...")
         except Exception as e:
+            if presplash is not None:
+                presplash.close()
+                presplash = None
             logger.debug("Splash window skipped: %s", e)
             splash = None
+    elif presplash is not None:
+        presplash.close()
+        presplash = None
 
     def _report_progress(pct: int, msg: str):
         if splash is not None:
