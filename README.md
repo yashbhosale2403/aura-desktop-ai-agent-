@@ -1,193 +1,201 @@
 <div align="center">
-
-<img src="app_icon.png" alt="AURA Logo" width="96" height="96" />
-
-# AURA — Desktop AI Voice, Vision & Automation Agent
-
-**A sleek, hardware-accelerated Windows AI assistant combining instant Push-to-Talk voice, translucent Spotlight search, live pixel screen vision, and 100% offline GPU execution.**
-
-[![AURA CI](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml/badge.svg)](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D4?style=flat-square&logo=windows)](https://microsoft.com/windows)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![Cloud Engine](https://img.shields.io/badge/Cloud-Gemini%20Live%20API-6C38F7?style=flat-square)](https://ai.google.dev)
-[![Offline Engine](https://img.shields.io/badge/Offline-Vulkan%20GPU%20%2B%20Piper-B87CF8?style=flat-square)](https://github.com/ggerganov/llama.cpp)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
-
-[Features](#-key-features) • [New Interface](#-new-interface-screenshots) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Shortcuts & Prefixes](#-shortcuts--command-prefixes) • [Build](#-building-exe--installer) • [Security](#-security--privacy)
-
+  <img src="docs/assets/aura-github-banner.svg" alt="AURA — Voice, vision and desktop automation" width="100%" />
+  <p><strong>A desktop-first AI assistant for voice, screen context, and everyday computer workflows.</strong></p>
+  <p>
+    <a href="docs/DEVELOPMENT.md">Developer guide</a> ·
+    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="SECURITY.md">Security</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a>
+  </p>
+  <p>
+    <a href="https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml"><img src="https://github.com/yashbhosale2403/aura-desktop-ai-agent-/actions/workflows/ci.yml/badge.svg" alt="AURA CI" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2563EB?logo=windows&logoColor=white" alt="Windows 10 and 11" />
+    <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B.svg" alt="MIT License" /></a>
+  </p>
 </div>
 
 ---
 
-## ✨ Key Features
+## What is AURA?
 
-* **Widescreen 3-Column Studio Dashboard:** Unified obsidian desktop workspace ([Overview](docs/screenshots/aura_dashboard_overview.png), **Conversations**, [Tools & Macros](docs/screenshots/aura_dashboard_tools.png), **Voice & Models**, and [Quick Settings](docs/screenshots/aura_dashboard_settings.png)) featuring a live cyan-to-violet waveform orb, background tray daemon status, one-click tool/macro execution, recent topic history, and live telemetry sparklines.
-* **Instant `<50ms` Win32 Pre-Splash & Native Windows Integration:** Launches an immediate GDI pre-splash ([`win32_presplash.py`](ui/win32_presplash.py)) that hands off cleanly to [`SplashWindow`](ui/splash_window.py) while AI subsystems warm up, styled with Windows 11 dark DWM chrome and pure `QPainter` vector graphics.
-* **Dual-Engine AI Architecture (`API Key` Cloud vs `Model` Offline):**
-  * **Cloud Mode (Google Gemini Live + REST Fallback):** Real-time duplex WebSocket audio, vision, and tool calls via `gemini-2.5-flash-native-audio-latest` with `gemini-3.5-flash-lite` REST fallback and full local-model VRAM/RAM eviction on switch.
-  * **High-Speed 100% Offline Mode (Vulkan GPU):** Local `llama-cpp-python` (Vulkan GPU + Flash Attention + Q8 KV cache) paired with intent-gated tool schemas, static prefix KV-cache reuse, `faster-whisper` + Silero VAD, and **Piper ONNX** neural voices (`Amy`, `Lessac`, `Ryan`, `Alan`) starting audio at the first clause boundary.
-* **OCR-First Multimodal Screen Vision:** Inspects active application windows via `PrintWindow` + **Windows WinRT OCR** (`Windows.Media.Ocr`)—routing text-rich code/terminal screens directly to fast text inference while preserving **Qwen2.5-VL** (`560px` / `896px`) for pixel UI, images, and charts with a 45-second follow-up cache.
-* **Translucent Global Spotlight (`Ctrl+Shift+Space`):** Top-center quick command bar (`@screen`, `@note`, `@macro`, `@doc`) with Markdown/code highlighting, speak button, and one-click copy or expand to main view.
-* **Walkie-Talkie Hardware Hooks & Zero-Listen Idle:** Direct Win32 low-level keyboard hook + hardware polling layer supporting **Copilot Key (F23)**, **F8**, **Num /**, or any custom shortcut—with **strict zero-listen idle** (microphone stream dormant until triggered) plus optional opt-in `'Hey AURA'` wake-word mode.
-* **16 Desktop Tools & Persistent Memory:** Launch apps/folders/URLs, search files, extract text from `.pdf`/`.docx`/Markdown files, rewrite selected text in place (`replace_selection`), save timestamped notes, run custom multi-step voice macros, set timers, control volume/brightness/media/window snapping, and query long-term SQLite FTS5 memory (`%APPDATA%\AURA\aura_memory.db`).
+AURA is a Windows desktop assistant built around a simple interaction model: speak, type, or give it screen context, then let it help with the next step.
 
----
+The desktop application combines a PySide6 interface, push-to-talk audio, Gemini-backed cloud intelligence, and optional local inference. Its companion Cloud Workspace provides a separate browser-based experience, while the website contains the product showcase.
 
-## 📸 New Interface Screenshots
+| Surface | Purpose | Technology |
+| --- | --- | --- |
+| **Desktop app** | Voice interaction, screen context, local tools, settings, and history | Python · PySide6 · Windows APIs |
+| **Cloud Workspace** | Browser-based AI workspace and document workflows | FastAPI · Gemini API |
+| **Showcase website** | Product overview and interface previews | React · TypeScript · Vite |
 
-| Studio Overview Dashboard | Tools & Instant Macros | Quick Settings & Telemetry |
-| :---: | :---: | :---: |
-| ![AURA Studio Dashboard](docs/screenshots/aura_dashboard_overview.png) | ![AURA Tools and Macros](docs/screenshots/aura_dashboard_tools.png) | ![AURA Quick Settings](docs/screenshots/aura_dashboard_settings.png) |
+## Product preview
 
-| Spotlight Overlay | Full Hardware Settings | Conversation History | Instant Launch Splash |
-| :---: | :---: | :---: | :---: |
-| ![AURA Spotlight](docs/screenshots/aura_spotlight.png) | ![AURA Settings](docs/screenshots/aura_settings.png) | ![AURA History](docs/screenshots/aura_history.png) | ![AURA Splash](docs/screenshots/aura_splash.png) |
+The screenshots below are from the desktop application.
 
----
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/aura_dashboard_overview.png" alt="AURA dashboard overview" />
+      <p align="center"><sub><strong>Workspace overview</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/aura_dashboard_tools.png" alt="AURA tools and macros" />
+      <p align="center"><sub><strong>Tools and workflows</strong></sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/screenshots/aura_dashboard_settings.png" alt="AURA quick settings" />
+      <p align="center"><sub><strong>Quick settings</strong></sub></p>
+    </td>
+    <td>
+      <img src="docs/screenshots/aura_spotlight.png" alt="AURA Spotlight command bar" />
+      <p align="center"><sub><strong>Spotlight</strong></sub></p>
+    </td>
+  </tr>
+</table>
 
-## 🧠 Architecture
+## Capabilities
 
-```mermaid
-flowchart LR
-    Input["Voice PTT (Num / · F8 · Copilot) / Spotlight / Silent Input"] --> Ctrl["PushToTalkController"]
-    Ctrl -->|Cloud Mode| Cloud["Gemini Live WebSocket + 3.5 Flash Lite REST Fallback"]
-    Ctrl -->|Offline Mode| Local["LocalEngine (Faster-Whisper + KV-Cached Qwen / VL + Clause Piper TTS)"]
-    Cloud & Local -->|Tool Calls| Tools["16 Intent-Gated OS & Desktop Actions + Macro Engine"]
-    Cloud & Local -->|Context| Mem["WinRT OCR-First Router + SQLite FTS5 Memory"]
-    Ctrl --> UI["PySide6 Widescreen Dashboard (Overview · Tools · Quick Settings · Spotlight · Tray)"]
-```
+- **Voice-first interaction:** push-to-talk, configurable keyboard shortcuts, audio feedback, and speech output.
+- **Cloud or local intelligence:** use Gemini services or switch to local models where the required models and hardware are available.
+- **Screen and document context:** work with the active screen and supported local documents such as PDF, DOCX, TXT, and Markdown.
+- **Desktop actions:** trigger supported app, file, window, media, and system workflows through AURA's intent-gated tools.
+- **Personal workspace:** searchable conversation history, persistent notes, macros, and local memory.
+- **Privacy controls:** microphone behavior, credential storage, and logging safeguards are documented in the security guide.
+- **Optional web companion:** a separate FastAPI application for browser-based chat, uploads, and structured productivity workflows.
 
-### Offline Model Tiers
+Capabilities depend on the selected engine, Windows permissions, installed models, and available hardware. See the [architecture guide](docs/ARCHITECTURE.md) for component boundaries.
 
-| Profile | Primary Brain | Best For |
-| :--- | :--- | :--- |
-| **Auto (Smart Router)** | `Qwen2.5-1.5B` + `Qwen2.5-VL-3B` | Automatic text + vision routing |
-| **Balanced (4B)** | `Qwen3-4B` | Everyday local reasoning & tool use |
-| **Pro (7B)** | `Qwen2.5-7B` | Deep coding, summaries & multi-step agents |
-| **Vision 3B / 7B Pro** | `Qwen2.5-VL-3B` / `7B` | Pixel-accurate UI, charts & screenshots |
-| **Lite (0.5B)** | `Qwen2.5-0.5B` | Instant responses on low-VRAM laptops |
+## Get started
 
----
+### Requirements
 
-## ⚡ Shortcuts & Command Prefixes
+- Windows 10 or Windows 11, 64-bit
+- Python 3.11 or newer
+- A microphone and speakers/headphones for voice interaction
+- A Gemini API key for Cloud Mode; local inference requires downloading a supported model and sufficient system resources
 
-| Shortcut / Prefix | Action |
-| :--- | :--- |
-| **`F8` / `Copilot Key` / Custom** | Hold-to-speak (Push-to-Talk) or Toggle-to-Talk |
-| **`Ctrl + Shift + Space`** | Summon or hide the floating **Spotlight** bar |
-| **`Ctrl + T`** | Focus the main silent text input bar |
-| **`Ctrl + H`** | Open searchable **Conversation History** |
-| **`Esc`** | Emergency-stop playback / close active popup |
-| **`@screen`** | Analyze the active application window or visible screen |
-| **`@note`** | Save a persistent Markdown note & long-term memory entry |
-| **`@macro`** | Run a multi-step custom voice routine |
-| **`@doc`** | Search and read local `.pdf`, `.docx`, `.txt`, or `.md` files |
+### Run the desktop app from source
 
----
-
-## 🚀 Quick Start
-
-### Option A: Windows Installer (Recommended)
-Download `AURA-Setup-v2.0.0.exe` from **Releases** and run it (per-user install, no Administrator privileges required).
-
-### Option B: Run From Source (Windows 10 / 11, Python 3.11+)
-
-```powershell
-# 1. Clone the repository
+~~~powershell
 git clone https://github.com/yashbhosale2403/aura-desktop-ai-agent-.git
 cd aura-desktop-ai-agent-
 
-# 2. Create & activate a virtual environment
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Launch AURA
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 python main.py
-```
+~~~
 
-* To use **Cloud Mode**, open **Settings → Intelligence** and paste your **Google Gemini API Key** (encrypted via Windows DPAPI Credential Manager) or copy `.env.example` to `.env` for local development.
-* To run **100% Offline**, toggle **Model** in the top switch and download your preferred model tier in **Settings → Intelligence → Manage Offline Models**.
+If PowerShell blocks activation in the current session, run:
 
----
+~~~powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+~~~
 
-## 📦 Building EXE & Installer
+For Cloud Mode, add the Gemini API key in **Settings → Intelligence**. A local <code>.env</code> file is also supported for development; start from <code>.env.example</code> and never commit secrets. Stored desktop credentials use Windows Credential Manager.
 
-```powershell
-# 1. Build standalone PyInstaller bundle -> dist\AURA\AURA.exe
-python installer/build_exe.py
+For local inference, open **Settings → Intelligence → Manage Offline Models**, download a supported model, and select the local engine. Model downloads are not included in the Git repository.
 
-# 2. Compile per-user Inno Setup installer -> installer\Output\AURA-Setup-v2.0.0.exe
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\installer.iss
-```
+### Run the Cloud Workspace
 
----
+The Cloud Workspace is a separate service from the Windows desktop app.
 
-## 🧪 Running Tests
+~~~powershell
+python -m pip install -r cloudrun/requirements.txt
 
-Set `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before running the suite:
+$env:AURA_ENV="development"
+$env:ALLOW_UNAUTHENTICATED_DEMO="true"
+$env:GEMINI_API_KEY="your_gemini_api_key"
 
-```powershell
-$env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; pytest -v
-```
+python -m uvicorn cloudrun.app.main:app --host 127.0.0.1 --port 8080
+~~~
 
----
+Open <http://127.0.0.1:8080>. For deployment, secrets, and production configuration, follow the [Cloud Run deployment guide](cloudrun/docs/DEPLOYMENT.md). Do not enable unauthenticated demo access for a public deployment.
 
-## 🗂️ Project Structure
+### Run the showcase website
 
-```text
-├── ai/                  # Gemini Live session, Vulkan LocalEngine, 16 system actions, macros
-├── app/                 # PTTApplication coordinator, single-instance IPC, power lifecycle
-├── assets/              # Bundled voice preview WAV samples
-├── audio/               # WASAPI playback, warm mic pre-roll, Silero/energy VAD, chimes, speed
-├── controllers/         # PushToTalkController state machine & interruption handling
-├── diagnostics/         # Rotating %LOCALAPPDATA%\AURA\logs\aura.log + API-key redaction
-├── docs/screenshots/    # Rendered UI screenshots for documentation
-├── history/             # Topic history manager + SQLite FTS5 long-term memory store
-├── installer/           # PyInstaller builder (build_exe.py) & Inno Setup script (installer.iss)
-├── keyboard/            # Low-level WH_KEYBOARD_LL + Win32 hardware key polling & watchdog
-├── security/            # Windows Credential Manager (DPAPI) secret storage
-├── settings/            # Atomic JSON settings & database layer
-├── tests/               # Pytest unit, controller, engine & PySide6 UI suites
-├── ui/                  # Widescreen Dashboard, Win32 Pre-Splash, Splash, Spotlight, Settings, Tray
-└── main.py              # Fast staged entrypoint with instant pre-splash & progress handoff
-```
+~~~powershell
+cd website
+npm ci
+npm run dev
+~~~
 
-> **Showcase Website:** The minimal Obsidian/Violet feature-showcase website lives on branch [`aura-website-redesign`](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/tree/aura-website-redesign/website).
+Create a production build with <code>npm run build</code>. The output is written to <code>website/dist/</code>.
 
----
+## Architecture at a glance
 
-## 🔒 Security & Privacy
+~~~mermaid
+flowchart LR
+    User["Voice · Text · Screen"] --> Desktop["Windows desktop app"]
+    Desktop --> Cloud["Gemini cloud engine"]
+    Desktop --> Local["Local inference engine"]
+    Desktop --> Tools["Intent-gated desktop tools"]
+    Desktop --> Memory["Local history and memory"]
+    Browser["Browser"] --> Workspace["FastAPI Cloud Workspace"]
+    Workspace --> Gemini["Gemini API"]
+    Website["React showcase"] -.-> Product["AURA product"]
+~~~
 
-* **Windows DPAPI Encryption:** API keys are stored encrypted inside Windows Credential Manager under `AURA`—never written in plaintext config files.
-* **Strict Zero-Listen Idle:** Microphone capture stays completely closed when idle (wake-word detection is off by default).
-* **Log Scrubbing:** `SensitiveDataFilter` automatically redacts API keys and tokens from `%LOCALAPPDATA%\AURA\logs\aura.log`.
-* See [`SECURITY.md`](SECURITY.md) for reporting vulnerabilities and privacy guarantees.
+The desktop app and Cloud Workspace are deliberately separate. The desktop app can use Windows-specific audio, keyboard, and system integrations; the Cloud Workspace runs in a Linux-friendly service boundary and does not remotely control the user's PC.
 
----
+## Tests and checks
 
-## ☁️ AURA Cloud Workspace (Google Cloud Run Companion)
+GitHub Actions validates the main product surfaces independently:
 
-In addition to the Windows desktop application, AURA includes a stateless, Linux-containerized **FastAPI + Gemini Web Workspace** inside [`cloudrun/`](cloudrun/) (developed on branch `cloudrun-aura-web`) for browser-based productivity across desktop and mobile:
+| Check | Runner | What it verifies |
+| --- | --- | --- |
+| Desktop tests | Windows | Selected desktop, controller, audio, settings, and UI test suites |
+| Cloud Workspace tests | Ubuntu | FastAPI behavior, document validation, and security controls |
+| Website build | Ubuntu | TypeScript checks and Vite production build |
 
-* **Gemini Multimodal & Context-to-Action:** Natural-language chat, `@debug` / `@code` / `@docs` / `@plan` / `@note` / `@screen` / `@doc` quick commands, `Ctrl+K` Command Palette, clipboard screenshot paste (`Ctrl+V`), PDF/DOCX/TXT/MD document extraction, and 5 reusable multi-step workflows.
-* **Production Cloud Run Hardening:** Non-root Python 3.12 container bound to `0.0.0.0:$PORT`, `/healthz` readiness probe, Secret Manager credential resolution, magic-byte file upload validation, per-IP sliding-window rate limits, and optional `AURA_ACCESS_TOKEN` gate.
-* **Documentation & Guides:**
-  * [`cloudrun/docs/ARCHITECTURE.md`](cloudrun/docs/ARCHITECTURE.md) — Desktop-to-Cloud audit & system architecture
-  * [`cloudrun/docs/DEPLOYMENT.md`](cloudrun/docs/DEPLOYMENT.md) — Cloud Build, Secret Manager & `asia-south1` deploy guide
-  * [`cloudrun/docs/API.md`](cloudrun/docs/API.md) & [`cloudrun/docs/SECURITY.md`](cloudrun/docs/SECURITY.md) — HTTP endpoints, threat controls & known limitations
-  * [`cloudrun/docs/EVALUATION.md`](cloudrun/docs/EVALUATION.md) — Live Gemini interaction-overhead benchmark
+For local commands and test setup, see the [developer guide](docs/DEVELOPMENT.md).
 
-```powershell
-# Run Cloud Run companion locally (port 8080)
-$env:AURA_ENV="development"; $env:ALLOW_UNAUTHENTICATED_DEMO="true"; $env:GEMINI_API_KEY="your_key"
-uvicorn cloudrun.app.main:app --host 0.0.0.0 --port 8080
-```
+## Repository layout
 
----
+~~~text
+ai/              Cloud and local inference, prompts, tool routing
+app/             Desktop application lifecycle and coordination
+audio/           Microphone, playback, VAD, and voice utilities
+cloudrun/        Optional FastAPI Cloud Workspace
+controllers/     Push-to-talk interaction controller
+diagnostics/     Logging and performance diagnostics
+docs/            Architecture, development guides, and screenshots
+history/         Conversation history and local memory
+installer/       PyInstaller and Inno Setup build scripts
+keyboard/        Windows keyboard hooks and shortcuts
+productivity/    Notes, tasks, routines, and text utilities
+security/        Desktop credential storage
+settings/        Settings and database layer
+tests/           Desktop and application tests
+ui/              PySide6 dashboard, Spotlight, settings, and tray UI
+website/         React and TypeScript showcase website
+~~~
 
-## 📄 License
+## Security and privacy
 
-Distributed under the MIT License. See [`LICENSE`](LICENSE) for details.
+AURA handles microphone input, screen context, local files, and API credentials. Review the [Security Policy](SECURITY.md) before using it with sensitive information.
+
+- Desktop credentials are stored using Windows Credential Manager.
+- The desktop microphone is designed to remain inactive while idle unless the user explicitly enables an opt-in wake-word mode.
+- Local history, notes, and downloaded models are stored on the user's machine.
+- Prompts, screenshots, and documents submitted through Cloud Mode or the Cloud Workspace are sent to the configured Gemini service for processing.
+- Logs include credential-redaction safeguards, but users should still review and redact diagnostic output before sharing it.
+
+Report security issues privately using the process in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## Releases
+
+Installer builds will be attached to [GitHub Releases](https://github.com/yashbhosale2403/aura-desktop-ai-agent-/releases) when they are published. If no release is available, use the source installation steps above. Packaging instructions are in the [installer directory](installer/).
+
+## Contributing
+
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), review the [developer guide](docs/DEVELOPMENT.md), and open a pull request with the relevant tests and screenshots for UI changes.
+
+## License
+
+AURA is distributed under the [MIT License](LICENSE).

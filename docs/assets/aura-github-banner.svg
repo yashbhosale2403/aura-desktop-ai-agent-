@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="460" viewBox="0 0 1600 460" role="img" aria-labelledby="title desc">
+  <title id="title">AURA — Voice, vision and desktop automation</title>
+  <desc id="desc">A dark, minimal product banner with a violet and cyan orbital mark and the AURA wordmark.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090B14"/>
+      <stop offset=".55" stop-color="#11152A"/>
+      <stop offset="1" stop-color="#19112C"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#67E8F9"/>
+      <stop offset=".52" stop-color="#8B8CFB"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#A5B4FC" stroke-opacity=".055" stroke-width="1"/>
+    </pattern>
+    <filter id="blur" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="460" rx="28" fill="url(#bg)"/>
+  <rect width="1600" height="460" rx="28" fill="url(#grid)"/>
+  <ellipse cx="1270" cy="230" rx="320" ry="270" fill="url(#glow)" filter="url(#blur)"/>
+  <path d="M0 360C300 310 440 420 730 360S1180 245 1600 320" fill="none" stroke="#A78BFA" stroke-opacity=".12" stroke-width="1.5"/>
+  <path d="M0 390C330 335 510 435 820 375S1230 285 1600 350" fill="none" stroke="#67E8F9" stroke-opacity=".10" stroke-width="1"/>
+  <g transform="translate(1210 78)">
+    <circle cx="155" cy="150" r="112" fill="none" stroke="url(#accent)" stroke-opacity=".72" stroke-width="2"/>
+    <circle cx="155" cy="150" r="84" fill="none" stroke="#CBD5E1" stroke-opacity=".22" stroke-width="1.5" stroke-dasharray="4 10"/>
+    <path d="M155 52C188 82 211 111 211 150S188 218 155 248C122 218 99 189 99 150S122 82 155 52Z" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M73 150C104 116 130 98 155 98S206 116 237 150C206 184 180 202 155 202S104 184 73 150Z" fill="none" stroke="url(#accent)" stroke-width="3" stroke-opacity=".8"/>
+    <circle cx="155" cy="150" r="9" fill="#F8FAFC"/>
+    <circle cx="155" cy="150" r="22" fill="none" stroke="#C084FC" stroke-opacity=".65" stroke-width="1.5"/>
+    <circle cx="239" cy="91" r="5" fill="#67E8F9"/>
+    <circle cx="78" cy="216" r="4" fill="#C084FC"/>
+  </g>
+  <g fill="#F8FAFC" font-family="Inter, Segoe UI, Arial, sans-serif">
+    <text x="112" y="188" font-size="108" font-weight="650" letter-spacing="15">AURA</text>
+    <text x="118" y="246" font-size="22" font-weight="600" letter-spacing="6" fill="#A5B4FC">DESKTOP INTELLIGENCE</text>
+    <text x="118" y="304" font-size="24" font-weight="400" fill="#CBD5E1">Voice, vision and thoughtful automation.</text>
+    <text x="118" y="380" font-size="14" font-weight="600" letter-spacing="3" fill="#94A3B8">WINDOWS DESKTOP  ·  CLOUD WORKSPACE  ·  LOCAL AI</text>
+  </g>
+  <rect x="112" y="340" width="64" height="2" rx="1" fill="url(#accent)"/>
+</svg>

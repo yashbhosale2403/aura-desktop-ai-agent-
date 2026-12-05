@@ -1,22 +1,39 @@
 ---
-name: Bug Report
-about: Report a crash, audio/hotkey glitch, or unexpected behavior in AURA
-title: "[Bug] "
+name: Bug report
+about: Report a reproducible problem with the desktop app, Cloud Workspace, or website.
+title: "[Bug]: "
 labels: bug
+assignees: ""
 ---
 
-### Summary
-A clear description of what went wrong.
+## Summary
 
-### Steps to Reproduce
-1. Engine mode (`Cloud Gemini Live` or `Offline Model`)
-2. Trigger used (`Num /`, `F8`, `Copilot Key`, `Spotlight`, or `Silent Text`)
-3. Exact steps leading to the bug
+Describe what happened and what you expected to happen.
 
-### Environment
-* **Windows Version:** (e.g., Windows 11 24H2)
-* **Install Type:** (`AURA-Setup-v2.0.0.exe` / `python main.py`)
-* **GPU (if Offline mode):** (e.g., NVIDIA RTX / Intel Iris / CPU only)
+## Reproduction steps
 
-### Logs
-Attach relevant lines from `%LOCALAPPDATA%\AURA\logs\aura.log` (API keys are automatically redacted).
+1.
+2.
+3.
+
+## Affected component
+
+- [ ] Windows desktop app
+- [ ] Cloud Workspace
+- [ ] Showcase website
+- [ ] Installer / packaging
+
+## Environment
+
+- AURA version or commit:
+- Windows version (if applicable):
+- Python version (if running from source):
+- Install method:
+- Engine / mode (if relevant):
+- GPU and driver (if local inference is involved):
+
+## Logs and screenshots
+
+Attach the smallest relevant excerpt. Check logs and screenshots for API keys, tokens, personal data, file paths, and private content before sharing.
+
+Do not use this template to report security vulnerabilities. Follow [SECURITY.md](../../SECURITY.md) instead.

@@ -1,12 +1,26 @@
 ---
-name: Feature Request
-about: Suggest a UX upgrade, tool action, or local AI enhancement
-title: "[Feature] "
+name: Feature request
+about: Propose a focused improvement to AURA.
+title: "[Feature]: "
 labels: enhancement
+assignees: ""
 ---
 
-### Problem / Use Case
-What workflow or friction would this solve?
+## Problem to solve
 
-### Proposed Behavior
-Describe how you envision it working inside AURA (Dashboard, Spotlight, Settings, or Voice Tools).
+Describe the user problem or workflow that is currently difficult.
+
+## Proposed behavior
+
+Explain how you would expect AURA to behave.
+
+## Affected component
+
+- [ ] Windows desktop app
+- [ ] Cloud Workspace
+- [ ] Showcase website
+- [ ] Documentation
+
+## Alternatives considered
+
+Describe any workaround or alternative you have considered.

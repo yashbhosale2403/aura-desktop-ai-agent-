@@ -10,7 +10,7 @@ Provides:
 import sys
 import ctypes
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, QPointF, QRect, QRectF, QSize, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen, QColor, QPainterPath
