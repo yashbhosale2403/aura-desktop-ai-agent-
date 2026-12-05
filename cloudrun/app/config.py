@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     allow_unauthenticated_demo: bool = Field(default=False, alias="ALLOW_UNAUTHENTICATED_DEMO")
     rate_limit_per_minute: int = Field(default=20, alias="RATE_LIMIT_PER_MINUTE")
     daily_ai_request_cap: int = Field(default=400, alias="DAILY_AI_REQUEST_CAP")
+    # How many proxies in front of the app append to X-Forwarded-For. Cloud Run's front end adds
+    # one (the real client IP, at the end); add 1 per extra load balancer. 0 = ignore the header.
+    trusted_proxy_hops: int = Field(default=1, alias="TRUSTED_PROXY_HOPS")
     cors_origins_raw: str = Field(default="", alias="ALLOWED_ORIGINS")
 
     # Upload bounds

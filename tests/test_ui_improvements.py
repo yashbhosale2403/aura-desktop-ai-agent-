@@ -46,8 +46,8 @@ def test_two_tier_header_elements(qapp):
     assert hasattr(window, "voice_orb")
     assert hasattr(window, "btn_replay_answer")
     assert hasattr(window, "btn_copy_answer")
-    assert hasattr(window, "telemetry_pill")
     assert hasattr(window, "btn_stop")
+    assert hasattr(window, "btn_stop_compact")
 
 
 def test_answer_reset_on_new_question_transcribed(qapp):
@@ -168,21 +168,19 @@ def test_audio_replay_integration(qapp):
     assert replayed is True
 
 
-def test_telemetry_expansion_toggle(qapp):
-    """Verify that clicking telemetry capsule toggles between compact and expanded views."""
+def test_insights_show_cpu_and_ram(qapp):
+    """The Insights card shows this process's CPU and RAM (real readings, not a fixed label)."""
     mock_controller = MagicMock(spec=PushToTalkController)
     mock_controller.current_state = AssistantState.IDLE
     mock_controller.status_message = "Ready"
 
     window = MainWindow(mock_controller)
-    assert window._telemetry_expanded is False
-
-    window._toggle_telemetry_expansion()
-    assert window._telemetry_expanded is True
-    assert "CPU:" in window.telemetry_pill.text()
-
-    window._toggle_telemetry_expansion()
-    assert window._telemetry_expanded is False
+    try:
+        window._refresh_telemetry()
+        text = window.insight_sys_lbl.text()
+        assert text.startswith("CPU ") and "RAM" in text and "MB" in text
+    finally:
+        window.close()
 
 
 def test_rich_markdown_tokens_formatting(qapp):
@@ -371,7 +369,7 @@ def test_studio_ui_ux_upgrades(qapp):
         window.toggle_zen_mode()
         assert window._zen_mode is True
         assert window.q_card.isHidden() is True
-        assert window.a_card.isHidden() is True
+        assert window.a_card.isHidden() is False  # the answer stays visible in compact mode
         assert window.quick_chips_row.isHidden() is True
         window.toggle_zen_mode()
         assert window._zen_mode is False

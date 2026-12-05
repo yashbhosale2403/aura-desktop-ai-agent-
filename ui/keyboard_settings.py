@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 from keyboard.shortcut_manager import ShortcutManager
 from keyboard.shortcut_capture import CapturedShortcut
 from settings.settings_manager import settings_manager
+from ui.theme import primary_button_qss, ghost_button_qss, danger_button_qss
 from ui.theme import (
     COLOR_AURA_VIOLET, COLOR_AURA_INDIGO, COLOR_AURA_LAVENDER, COLOR_AURA_MAGENTA,
     COLOR_AURA_PEACH, COLOR_BG_CARD_RGBA, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED
@@ -79,10 +80,10 @@ class Keycap3DWidget(QWidget):
         extrusion_h = 8.0 if not self._is_pressed else 3.0
         ext_rect = QRectF(x, cap_y + 4.0, cap_w, cap_h - 4.0 + extrusion_h)
         grad_ext = QLinearGradient(x, cap_y, x, cap_y + cap_h + extrusion_h)
-        grad_ext.setColorAt(0.0, QColor(32, 22, 50))
-        grad_ext.setColorAt(1.0, QColor(14, 10, 22))
+        grad_ext.setColorAt(0.0, QColor(24, 27, 37))
+        grad_ext.setColorAt(1.0, QColor(12, 13, 19))
         painter.setBrush(QBrush(grad_ext))
-        painter.setPen(QPen(QColor(48, 34, 72), 1.2))
+        painter.setPen(QPen(QColor(42, 47, 63), 1.2))
         painter.drawRoundedRect(ext_rect, 12.0, 12.0)
 
         # 3. Keycap Top Sculpted Surface (Dish)
@@ -90,14 +91,14 @@ class Keycap3DWidget(QWidget):
         grad_top = QLinearGradient(x, cap_y, x, cap_y + cap_h)
 
         if self._is_pressed:
-            grad_top.setColorAt(0.0, QColor(58, 34, 92))
-            grad_top.setColorAt(1.0, QColor(40, 22, 68))
-            border_pen = QPen(QColor(184, 124, 248, 230), 1.8)
+            grad_top.setColorAt(0.0, QColor(23, 70, 60))
+            grad_top.setColorAt(1.0, QColor(15, 36, 32))
+            border_pen = QPen(QColor(94, 234, 212, 230), 1.8)
         else:
-            grad_top.setColorAt(0.0, QColor(42, 30, 62))
-            grad_top.setColorAt(0.15, QColor(32, 24, 50))
-            grad_top.setColorAt(1.0, QColor(20, 14, 32))
-            border_pen = QPen(QColor(68, 50, 96), 1.2)
+            grad_top.setColorAt(0.0, QColor(30, 34, 46))
+            grad_top.setColorAt(0.15, QColor(24, 27, 37))
+            grad_top.setColorAt(1.0, QColor(16, 18, 26))
+            border_pen = QPen(QColor(54, 60, 78), 1.2)
 
         painter.setBrush(QBrush(grad_top))
         painter.setPen(border_pen)
@@ -113,9 +114,12 @@ class Keycap3DWidget(QWidget):
         painter.drawRoundedRect(dish_rect, 8.0, 8.0)
 
         # 5. Primary Key Label
-        font_primary = QFont("-apple-system, 'SF Pro Display', 'Segoe UI', system-ui", 14, QFont.Bold)
+        font_primary = QFont()
+        font_primary.setFamilies(["Segoe UI Variable Display", "Segoe UI"])
+        font_primary.setPointSize(14)
+        font_primary.setWeight(QFont.Bold)
         painter.setFont(font_primary)
-        text_color = QColor(184, 124, 248) if self._is_pressed else QColor(245, 243, 250)
+        text_color = QColor(94, 234, 212) if self._is_pressed else QColor(236, 238, 242)
         painter.setPen(text_color)
 
         label_rect = QRectF(x, cap_y + 12.0, cap_w, 24.0)
@@ -123,9 +127,12 @@ class Keycap3DWidget(QWidget):
 
         # 6. Secondary Hex / Detail Subtext
         if self._sub_text:
-            font_sub = QFont("'SF Mono', Consolas, monospace", 9, QFont.DemiBold)
+            font_sub = QFont()
+            font_sub.setFamilies(["Cascadia Mono", "Consolas"])
+            font_sub.setPixelSize(12)  # at least 12px, like the rest of the app
+            font_sub.setWeight(QFont.DemiBold)
             painter.setFont(font_sub)
-            painter.setPen(QColor(157, 149, 181))
+            painter.setPen(QColor(163, 169, 180))
             sub_rect = QRectF(x, cap_y + 38.0, cap_w, 16.0)
             painter.drawText(sub_rect, Qt.AlignCenter, self._sub_text)
 
@@ -173,16 +180,17 @@ class KeyboardSettingsWidget(QWidget):
             "Hold your designated physical key to speak, then release to receive AURA's answer.\n"
             "Supports standard keys (e.g. F8, Right Control), key combinations, and Windows Copilot hardware keys."
         )
-        desc_lbl.setStyleSheet("color: #86868B; font-size: 11px; line-height: 1.4;")
+        desc_lbl.setStyleSheet("color: #8F96A3; font-size: 12px; line-height: 1.4;")
         desc_lbl.setWordWrap(True)
         layout.addWidget(desc_lbl)
 
         # Dual-Layer Hardware Polling Card (Top of Settings with Yellow Warning Badge)
         dual_card = QFrame()
+        dual_card.setObjectName("DualLayerCard")
         dual_card.setStyleSheet("""
-            QFrame {
-                background-color: #141416;
-                border: 1px solid #242426;
+            QFrame#DualLayerCard {
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 14px;
             }
         """)
@@ -191,18 +199,18 @@ class KeyboardSettingsWidget(QWidget):
         dual_layout.setContentsMargins(14, 12, 14, 12)
 
         dual_hdr = QHBoxLayout()
-        warning_badge = QLabel("⚠ Recommended")
+        warning_badge = QLabel("✓ Recommended")
         warning_badge.setStyleSheet("""
-            background-color: rgba(255, 214, 10, 0.15);
-            color: #FFD60A;
-            border: 1px solid rgba(255, 214, 10, 0.4);
-            border-radius: 9999px;
+            background-color: rgba(251, 191, 119, 0.15);
+            color: #FBBF77;
+            border: 1px solid rgba(251, 191, 119, 0.4);
+            border-radius: 10px;
             padding: 3px 10px;
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
             letter-spacing: 0.5px;
         """)
-        dual_title = QLabel("Dual-Layer Win32 Hardware Polling")
+        dual_title = QLabel("Reliable key detection")
         dual_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #FFFFFF;")
         dual_hdr.addWidget(warning_badge)
         dual_hdr.addWidget(dual_title)
@@ -210,17 +218,17 @@ class KeyboardSettingsWidget(QWidget):
         dual_layout.addLayout(dual_hdr)
 
         dual_desc = QLabel(
-            "Combines the Windows Low-Level Keyboard Hook with continuous direct hardware GetAsyncKeyState polling. "
-            "Guarantees 100% key-press detection and prevents stuck keys even under intense gaming or high CPU load."
+            "Double-checks your shortcut key so presses aren't missed and the key never gets stuck, "
+            "even while games or heavy apps are running."
         )
-        dual_desc.setStyleSheet("color: #86868B; font-size: 11px; line-height: 1.35;")
+        dual_desc.setStyleSheet("color: #8F96A3; font-size: 12px; line-height: 1.35;")
         dual_desc.setWordWrap(True)
         dual_layout.addWidget(dual_desc)
 
-        self.cb_dual_layer = QCheckBox("Enable Dual-Layer Hardware Polling (Low-Level Hook + Direct Win32 Polling)")
+        self.cb_dual_layer = QCheckBox("Use reliable key detection (recommended)")
         self.cb_dual_layer.setStyleSheet("""
             QCheckBox {
-                color: #F5F5F7;
+                color: #ECEEF2;
                 font-size: 12px;
                 font-weight: 600;
                 spacing: 8px;
@@ -229,12 +237,12 @@ class KeyboardSettingsWidget(QWidget):
                 width: 18px;
                 height: 18px;
                 border-radius: 5px;
-                border: 1px solid #3A3A3C;
-                background-color: #1C1C1E;
+                border: 1px solid #2A2F3F;
+                background-color: #11131A;
             }
             QCheckBox::indicator:checked {
-                background-color: #FFD60A;
-                border-color: #FFD60A;
+                background-color: #5EEAD4;
+                border-color: #5EEAD4;
                 image: none;
             }
         """)
@@ -247,8 +255,8 @@ class KeyboardSettingsWidget(QWidget):
         box = QGroupBox("ACTIVE SHORTCUT")
         box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -256,8 +264,8 @@ class KeyboardSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -266,10 +274,11 @@ class KeyboardSettingsWidget(QWidget):
 
         # 3D Keycap Visualizer Inset Card
         self.key_display_frame = QFrame()
+        self.key_display_frame.setObjectName("KeyDisplayFrame")
         self.key_display_frame.setStyleSheet("""
-            QFrame {
-                background-color: #0A0A0C;
-                border: 1px solid #242426;
+            QFrame#KeyDisplayFrame {
+                background-color: #0A0B10;
+                border: 1px solid #12141C;
                 border-radius: 14px;
                 padding: 12px;
             }
@@ -285,12 +294,12 @@ class KeyboardSettingsWidget(QWidget):
         # Compatibility labels (also visible for accessibility & tests)
         self.key_label = QLabel("F8")
         self.key_label.setAlignment(Qt.AlignCenter)
-        self.key_label.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {COLOR_AURA_LAVENDER}; font-family: -apple-system, 'SF Pro Display', sans-serif;")
+        self.key_label.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {COLOR_AURA_LAVENDER}; font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif;")
         card_layout.addWidget(self.key_label)
 
         self.details_label = QLabel("Virtual Key: 0x77 | Scan Code: 0x42")
         self.details_label.setAlignment(Qt.AlignCenter)
-        self.details_label.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px; font-family: 'SF Mono', Consolas, monospace;")
+        self.details_label.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 12px; font-family: 'Cascadia Mono', Consolas, monospace;")
         card_layout.addWidget(self.details_label)
 
         box_layout.addWidget(self.key_display_frame)
@@ -300,7 +309,7 @@ class KeyboardSettingsWidget(QWidget):
         preset_chips_box.setSpacing(6)
 
         chips_hdr = QLabel("QUICK KEY PRESETS:")
-        chips_hdr.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {COLOR_TEXT_SECONDARY}; letter-spacing: 1px;")
+        chips_hdr.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {COLOR_TEXT_SECONDARY}; letter-spacing: 1px;")
         preset_chips_box.addWidget(chips_hdr)
 
         chips_row = QHBoxLayout()
@@ -319,21 +328,21 @@ class KeyboardSettingsWidget(QWidget):
             btn_chip.setCursor(Qt.PointingHandCursor)
             btn_chip.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: #161122;
+                    background-color: #12141C;
                     color: {COLOR_TEXT_PRIMARY};
-                    font-size: 11px;
+                    font-size: 12px;
                     font-weight: 600;
                     padding: 5px 12px;
-                    border-radius: 9999px;
-                    border: 1px solid rgba(184, 124, 248, 0.22);
+                    border-radius: 12px;
+                    border: 1px solid rgba(94, 234, 212, 0.22);
                 }}
                 QPushButton:hover {{
-                    background-color: #241C38;
+                    background-color: #1C1F2B;
                     color: {COLOR_AURA_LAVENDER};
-                    border: 1px solid rgba(184, 124, 248, 0.55);
+                    border: 1px solid rgba(94, 234, 212, 0.55);
                 }}
                 QPushButton:pressed {{
-                    background-color: rgba(108, 56, 247, 0.25);
+                    background-color: rgba(94, 234, 212, 0.15);
                 }}
             """)
             btn_chip.clicked.connect(lambda _, n=key_name, v=vk, s=scan, m=mods: self._apply_preset_chip(n, v, s, m))
@@ -349,97 +358,48 @@ class KeyboardSettingsWidget(QWidget):
         self.status_banner.setStyleSheet(f"color: {COLOR_AURA_LAVENDER}; font-weight: 600; font-size: 12px;")
         box_layout.addWidget(self.status_banner)
 
-        # Action Buttons (Apple Capsule Pills)
+        # Action buttons
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(8)
 
         self.btn_detect = QPushButton("Start Detection")
         self.btn_detect.setCursor(Qt.PointingHandCursor)
-        self.btn_detect.setStyleSheet(f"""
-            QPushButton {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {COLOR_AURA_VIOLET}, stop:1 {COLOR_AURA_INDIGO});
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.40);
-            }}
-            QPushButton:hover {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F4DF8, stop:1 #5F2DEB);
-                border: 1px solid rgba(184, 124, 248, 0.70);
-            }}
-            QPushButton:pressed {{
-                background-color: #5122E5;
-            }}
-        """)
+        self.btn_detect.setStyleSheet(primary_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.btn_detect.clicked.connect(self._toggle_capture)
         btn_layout.addWidget(self.btn_detect)
 
         self.btn_save = QPushButton("Save")
         self.btn_save.setEnabled(False)
         self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.setStyleSheet("""
-            QPushButton {
-                background-color: #30D158;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: none;
-            }
-            QPushButton:hover { background-color: #28C840; }
-            QPushButton:disabled { background-color: #1C1C1E; color: #636366; border: 1px solid #242426; }
-        """)
+        self.btn_save.setStyleSheet(primary_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.btn_save.clicked.connect(self._save_shortcut)
         btn_layout.addWidget(self.btn_save)
 
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setStyleSheet("""
-            QPushButton {
-                background-color: #1C1C1E;
-                color: #A1A1A6;
-                font-size: 12px;
-                padding: 8px 16px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
-            }
-            QPushButton:hover { background-color: #2C2C2E; color: #FFFFFF; }
-        """)
+        self.btn_cancel.setStyleSheet(ghost_button_qss(font_px=12, pad="8px 16px", radius=15))
         self.btn_cancel.clicked.connect(self._cancel_capture)
         btn_layout.addWidget(self.btn_cancel)
 
         self.btn_reset = QPushButton("Reset to F8")
         self.btn_reset.setCursor(Qt.PointingHandCursor)
-        self.btn_reset.setStyleSheet("""
-            QPushButton {
-                background-color: #1C1C1E;
-                color: #86868B;
-                font-size: 12px;
-                padding: 8px 16px;
-                border-radius: 9999px;
-                border: 1px solid #242426;
-            }
-            QPushButton:hover { background-color: #2C2C2E; color: #FFFFFF; }
-        """)
+        self.btn_reset.setStyleSheet(ghost_button_qss(font_px=12, pad="8px 16px", radius=15))
         self.btn_reset.clicked.connect(self._reset_to_default)
         btn_layout.addWidget(self.btn_reset)
 
         box_layout.addLayout(btn_layout)
 
         # Options
-        self.chk_enabled = QCheckBox("Enable Hardware Shortcut Listener")
-        self.chk_enabled.setStyleSheet("color: #F5F5F7; font-weight: 600; margin-top: 4px;")
+        self.chk_enabled = QCheckBox("Turn on the talk shortcut")
+        self.chk_enabled.setStyleSheet("color: #ECEEF2; font-weight: 600; margin-top: 4px;")
         self.chk_enabled.toggled.connect(self._on_enabled_toggled)
         box_layout.addWidget(self.chk_enabled)
 
         # Interaction Mode
         mode_row = QHBoxLayout()
         mode_row.setContentsMargins(0, 8, 0, 0)
-        lbl_mode = QLabel("Interaction Trigger Mode:")
-        lbl_mode.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_mode = QLabel("How the key works:")
+        lbl_mode.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         mode_row.addWidget(lbl_mode)
 
         self.combo_interaction_mode = QComboBox()
@@ -447,15 +407,15 @@ class KeyboardSettingsWidget(QWidget):
         self.combo_interaction_mode.addItem("Toggle-to-Talk (Tap once to speak, tap again to finish)", "toggle_to_talk")
         self.combo_interaction_mode.setStyleSheet(f"""
             QComboBox {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.25);
+                border: 1px solid rgba(94, 234, 212, 0.25);
                 border-radius: 8px;
                 padding: 6px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }}
             QComboBox QAbstractItemView {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
                 selection-background-color: {COLOR_AURA_VIOLET};
             }}
@@ -472,7 +432,7 @@ class KeyboardSettingsWidget(QWidget):
             "💡 Copilot Key Note: On Windows Copilot+ devices, the dedicated key emits "
             "VK_F23 (0x86) or Win+Shift+F23. You can use the quick preset chip above or click 'Start Detection'."
         )
-        copilot_info.setStyleSheet("color: #636366; font-size: 11px; margin-top: 4px; line-height: 1.3;")
+        copilot_info.setStyleSheet("color: #A3A9B4; font-size: 12px; margin-top: 4px; line-height: 1.3;")
         copilot_info.setWordWrap(True)
         layout.addWidget(copilot_info)
 
@@ -496,7 +456,7 @@ class KeyboardSettingsWidget(QWidget):
 
         self._update_display(sc)
         self.status_banner.setText(f"Preset '{key_name}' Selected: Click Save to Apply")
-        self.status_banner.setStyleSheet("color: #30D158; font-weight: 600; font-size: 12px;")
+        self.status_banner.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px;")
         self.btn_save.setEnabled(True)
 
     def load_settings(self):
@@ -512,13 +472,15 @@ class KeyboardSettingsWidget(QWidget):
         if not shortcut:
             return
         self.key_label.setText(shortcut.display_text)
-        self.keycap_3d.set_key(shortcut.display_text, f"0x{shortcut.vk_code:02X}")
-        details = f"Virtual Key: 0x{shortcut.vk_code:02X} | Scan Code: 0x{shortcut.scan_code:02X}"
+        self.keycap_3d.set_key(shortcut.display_text, "")
+        details = "Hold this key to talk to AURA"
         if shortcut.modifiers:
-            details += f" | Modifiers: {', '.join(shortcut.modifiers)}"
+            details += f" (with {', '.join(shortcut.modifiers)})"
         if shortcut.is_copilot:
-            details += " (Hardware Copilot Key)"
+            details += " · Copilot key"
         self.details_label.setText(details)
+        self.details_label.setToolTip(
+            f"Virtual key 0x{shortcut.vk_code:02X} · scan code 0x{shortcut.scan_code:02X}")
 
     def _toggle_capture(self):
         if self._is_capturing:
@@ -529,19 +491,9 @@ class KeyboardSettingsWidget(QWidget):
     def _start_capture(self):
         self._is_capturing = True
         self.btn_detect.setText("Listening...")
-        self.btn_detect.setStyleSheet("""
-            QPushButton {
-                background-color: #FF453A;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: none;
-            }
-        """)
+        self.btn_detect.setStyleSheet(danger_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.status_banner.setText("Press your desired key or combination now... (Escape to cancel)")
-        self.status_banner.setStyleSheet("color: #FF9F0A; font-weight: 600; font-size: 12px;")
+        self.status_banner.setStyleSheet("color: #FBBF77; font-weight: 600; font-size: 12px;")
         self.keycap_3d.set_pressed(True)
         self.keycap_3d.set_key("...", "Listening")
 
@@ -556,20 +508,9 @@ class KeyboardSettingsWidget(QWidget):
         self._is_capturing = False
         self.keycap_3d.set_pressed(False)
         self.btn_detect.setText("Start Detection")
-        self.btn_detect.setStyleSheet("""
-            QPushButton {
-                background-color: #0071E3;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: none;
-            }
-            QPushButton:hover { background-color: #0077ED; }
-        """)
+        self.btn_detect.setStyleSheet(primary_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.status_banner.setText("Key Detected! Click 'Save' to apply.")
-        self.status_banner.setStyleSheet("color: #30D158; font-weight: 600; font-size: 12px;")
+        self.status_banner.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px;")
         self._update_display(shortcut)
         self.btn_save.setEnabled(True)
 
@@ -577,20 +518,9 @@ class KeyboardSettingsWidget(QWidget):
         self._is_capturing = False
         self.keycap_3d.set_pressed(False)
         self.btn_detect.setText("Start Detection")
-        self.btn_detect.setStyleSheet("""
-            QPushButton {
-                background-color: #0071E3;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: none;
-            }
-            QPushButton:hover { background-color: #0077ED; }
-        """)
+        self.btn_detect.setStyleSheet(primary_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.status_banner.setText("Detection cancelled.")
-        self.status_banner.setStyleSheet("color: #86868B; font-weight: 600; font-size: 12px;")
+        self.status_banner.setStyleSheet("color: #8F96A3; font-weight: 600; font-size: 12px;")
         self._update_display(self._current_shortcut)
 
     def _cancel_capture(self):
@@ -608,7 +538,7 @@ class KeyboardSettingsWidget(QWidget):
             self._pending_shortcut = None
             self.btn_save.setEnabled(False)
             self.status_banner.setText("Shortcut saved and active!")
-            self.status_banner.setStyleSheet("color: #30D158; font-weight: 600; font-size: 12px;")
+            self.status_banner.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px;")
             self.shortcut_updated.emit()
             logger.info("New shortcut applied: %s", self._current_shortcut)
         else:
@@ -621,7 +551,7 @@ class KeyboardSettingsWidget(QWidget):
         self._update_display(default_sc)
         self._save_shortcut()
         self.status_banner.setText("Reset to default (F8).")
-        self.status_banner.setStyleSheet("color: #30D158; font-weight: 600; font-size: 12px;")
+        self.status_banner.setStyleSheet("color: #4ADE80; font-weight: 600; font-size: 12px;")
 
     def _on_enabled_toggled(self, checked: bool):
         settings_manager.set("shortcut.enabled", checked)

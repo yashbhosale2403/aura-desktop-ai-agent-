@@ -12,9 +12,9 @@ import ctypes
 from pathlib import Path
 from typing import Dict
 
-from PySide6.QtCore import Qt, QPointF, QRectF, Property, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QPointF, QRect, QRectF, QSize, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen, QColor, QPainterPath
-from PySide6.QtWidgets import QCheckBox, QWidget
+from PySide6.QtWidgets import QCheckBox, QWidget, QSizePolicy
 
 
 _ICON_CACHE: Dict[tuple, QIcon] = {}
@@ -36,17 +36,17 @@ def apply_dark_dwm_frame(widget: QWidget) -> None:
         # 33 = DWMWA_WINDOW_CORNER_PREFERENCE -> 2 (DWMWCP_ROUND)
         corner_pref = ctypes.c_int(2)
         dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner_pref), ctypes.sizeof(corner_pref))
-        # 35 = DWMWA_CAPTION_COLOR (COLORREF BGR: #0D0B14 -> 0x00140B0D)
-        caption_bgr = ctypes.c_uint32(0x00140B0D)
+        # 35 = DWMWA_CAPTION_COLOR (COLORREF BGR: #0A0B10 -> 0x00100B0A)
+        caption_bgr = ctypes.c_uint32(0x00100B0A)
         dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_bgr), ctypes.sizeof(caption_bgr))
-        # 34 = DWMWA_BORDER_COLOR (COLORREF BGR: #2B2142 -> 0x0042212B)
-        border_bgr = ctypes.c_uint32(0x0042212B)
+        # 34 = DWMWA_BORDER_COLOR (COLORREF BGR: #1C1F2B -> 0x002B1F1C)
+        border_bgr = ctypes.c_uint32(0x002B1F1C)
         dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border_bgr), ctypes.sizeof(border_bgr))
     except Exception:
         pass
 
 
-def vector_icon(name: str, color: str = "#B87CF8", size: int = 16) -> QIcon:
+def vector_icon(name: str, color: str = "#5EEAD4", size: int = 16) -> QIcon:
     """Render a sharp HiDPI monochrome vector icon using pure QPainter paths."""
     key = (name, color, size)
     if key in _ICON_CACHE:
@@ -103,6 +103,17 @@ def vector_icon(name: str, color: str = "#B87CF8", size: int = 16) -> QIcon:
         p.drawRoundedRect(QRectF(2.4 * u, 3.2 * u, 11.2 * u, 9.6 * u), 2.2 * u, 2.2 * u)
         p.drawLine(QPointF(2.8 * u, 6.4 * u), QPointF(13.2 * u, 6.4 * u))
 
+    elif name == "panel_right":
+        # Window with a right-hand side panel
+        p.drawRoundedRect(QRectF(2.4 * u, 3.2 * u, 11.2 * u, 9.6 * u), 2.2 * u, 2.2 * u)
+        p.drawLine(QPointF(9.6 * u, 3.6 * u), QPointF(9.6 * u, 12.4 * u))
+
+    elif name == "info":
+        p.drawEllipse(QRectF(2.2 * u, 2.2 * u, 11.6 * u, 11.6 * u))
+        p.drawLine(QPointF(8.0 * u, 7.2 * u), QPointF(8.0 * u, 11.0 * u))
+        p.setBrush(c)
+        p.drawEllipse(QPointF(8.0 * u, 5.1 * u), 0.55 * u, 0.55 * u)
+
     elif name == "mic":
         p.drawRoundedRect(QRectF(5.8 * u, 2.0 * u, 4.4 * u, 7.2 * u), 2.2 * u, 2.2 * u)
         p.drawArc(QRectF(4.0 * u, 5.2 * u, 8.0 * u, 6.2 * u), 180 * 16, 180 * 16)
@@ -156,13 +167,189 @@ def vector_icon(name: str, color: str = "#B87CF8", size: int = 16) -> QIcon:
         p.drawLine(QPointF(3.5 * u, 5.8 * u), QPointF(8.0 * u, 10.4 * u))
         p.drawLine(QPointF(8.0 * u, 10.4 * u), QPointF(12.5 * u, 5.8 * u))
 
+    elif name == "home":
+        path = QPainterPath()
+        path.moveTo(2.4 * u, 7.6 * u)
+        path.lineTo(8.0 * u, 2.6 * u)
+        path.lineTo(13.6 * u, 7.6 * u)
+        p.drawPath(path)
+        p.drawRoundedRect(QRectF(4.0 * u, 6.6 * u, 8.0 * u, 6.9 * u), 1.2 * u, 1.2 * u)
+
+    elif name == "check":
+        p.drawRoundedRect(QRectF(2.4 * u, 2.4 * u, 11.2 * u, 11.2 * u), 2.6 * u, 2.6 * u)
+        path = QPainterPath()
+        path.moveTo(5.0 * u, 8.2 * u)
+        path.lineTo(7.2 * u, 10.4 * u)
+        path.lineTo(11.0 * u, 5.8 * u)
+        p.drawPath(path)
+
+    elif name == "repeat":
+        p.drawArc(QRectF(2.8 * u, 2.8 * u, 10.4 * u, 10.4 * u), 30 * 16, 300 * 16)
+        path = QPainterPath()
+        path.moveTo(12.6 * u, 2.6 * u)
+        path.lineTo(12.6 * u, 5.6 * u)
+        path.lineTo(9.6 * u, 5.6 * u)
+        p.drawPath(path)
+
+    elif name == "note":
+        p.drawRoundedRect(QRectF(3.2 * u, 2.2 * u, 9.6 * u, 11.6 * u), 1.8 * u, 1.8 * u)
+        for y in (5.4, 8.0, 10.6):
+            p.drawLine(QPointF(5.4 * u, y * u), QPointF((10.6 if y < 10 else 8.6) * u, y * u))
+
+    elif name == "brain":
+        p.drawEllipse(QRectF(2.4 * u, 3.0 * u, 6.2 * u, 10.0 * u))
+        p.drawEllipse(QRectF(7.4 * u, 3.0 * u, 6.2 * u, 10.0 * u))
+        p.drawLine(QPointF(8.0 * u, 4.0 * u), QPointF(8.0 * u, 12.0 * u))
+
+    elif name == "grid":
+        for gx in (2.6, 8.8):
+            for gy in (2.6, 8.8):
+                p.drawRoundedRect(QRectF(gx * u, gy * u, 4.6 * u, 4.6 * u), 1.2 * u, 1.2 * u)
+
+    elif name == "search":
+        p.drawEllipse(QRectF(2.6 * u, 2.6 * u, 8.0 * u, 8.0 * u))
+        p.drawLine(QPointF(9.6 * u, 9.6 * u), QPointF(13.4 * u, 13.4 * u))
+
+    elif name == "undo":
+        p.drawArc(QRectF(3.4 * u, 4.6 * u, 9.6 * u, 8.4 * u), 160 * 16, -230 * 16)
+        path = QPainterPath()
+        path.moveTo(2.4 * u, 4.4 * u)
+        path.lineTo(3.4 * u, 8.4 * u)
+        path.lineTo(7.2 * u, 7.0 * u)
+        p.drawPath(path)
+
+    elif name == "crop":
+        p.drawLine(QPointF(4.6 * u, 1.8 * u), QPointF(4.6 * u, 11.4 * u))
+        p.drawLine(QPointF(4.6 * u, 11.4 * u), QPointF(14.2 * u, 11.4 * u))
+        p.drawLine(QPointF(1.8 * u, 4.6 * u), QPointF(11.4 * u, 4.6 * u))
+        p.drawLine(QPointF(11.4 * u, 4.6 * u), QPointF(11.4 * u, 14.2 * u))
+
+    elif name == "calendar":
+        p.drawRoundedRect(QRectF(2.4 * u, 3.4 * u, 11.2 * u, 10.2 * u), 1.8 * u, 1.8 * u)
+        p.drawLine(QPointF(2.6 * u, 6.8 * u), QPointF(13.4 * u, 6.8 * u))
+        p.drawLine(QPointF(5.4 * u, 2.0 * u), QPointF(5.4 * u, 4.6 * u))
+        p.drawLine(QPointF(10.6 * u, 2.0 * u), QPointF(10.6 * u, 4.6 * u))
+
+    elif name == "bell":
+        path = QPainterPath()
+        path.moveTo(3.2 * u, 11.4 * u)
+        path.lineTo(12.8 * u, 11.4 * u)
+        path.quadTo(11.4 * u, 9.8 * u, 11.4 * u, 7.2 * u)
+        path.quadTo(11.4 * u, 3.0 * u, 8.0 * u, 3.0 * u)
+        path.quadTo(4.6 * u, 3.0 * u, 4.6 * u, 7.2 * u)
+        path.quadTo(4.6 * u, 9.8 * u, 3.2 * u, 11.4 * u)
+        p.drawPath(path)
+        p.drawLine(QPointF(6.8 * u, 13.4 * u), QPointF(9.2 * u, 13.4 * u))
+
+    elif name == "plus":
+        p.drawLine(QPointF(8.0 * u, 3.0 * u), QPointF(8.0 * u, 13.0 * u))
+        p.drawLine(QPointF(3.0 * u, 8.0 * u), QPointF(13.0 * u, 8.0 * u))
+
+    elif name == "trash":
+        p.drawLine(QPointF(2.8 * u, 4.4 * u), QPointF(13.2 * u, 4.4 * u))
+        p.drawLine(QPointF(6.4 * u, 2.6 * u), QPointF(9.6 * u, 2.6 * u))
+        p.drawRoundedRect(QRectF(4.2 * u, 4.4 * u, 7.6 * u, 9.2 * u), 1.4 * u, 1.4 * u)
+
+    elif name == "edit":
+        p.drawLine(QPointF(3.2 * u, 12.8 * u), QPointF(4.0 * u, 9.6 * u))
+        p.drawLine(QPointF(3.2 * u, 12.8 * u), QPointF(6.4 * u, 12.0 * u))
+        p.drawLine(QPointF(4.0 * u, 9.6 * u), QPointF(10.8 * u, 2.8 * u))
+        p.drawLine(QPointF(6.4 * u, 12.0 * u), QPointF(13.2 * u, 5.2 * u))
+        p.drawLine(QPointF(10.8 * u, 2.8 * u), QPointF(13.2 * u, 5.2 * u))
+
+    elif name == "play":
+        path = QPainterPath()
+        path.moveTo(5.0 * u, 3.2 * u)
+        path.lineTo(12.6 * u, 8.0 * u)
+        path.lineTo(5.0 * u, 12.8 * u)
+        path.closeSubpath()
+        p.setBrush(c)
+        p.drawPath(path)
+
+    elif name == "record":
+        p.setBrush(c)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(8.0 * u, 8.0 * u), 4.4 * u, 4.4 * u)
+
+    elif name == "keyboard":
+        p.drawRoundedRect(QRectF(1.8 * u, 4.2 * u, 12.4 * u, 7.6 * u), 1.6 * u, 1.6 * u)
+        for kx in (4.4, 6.8, 9.2, 11.6):
+            p.drawPoint(QPointF(kx * u, 6.8 * u))
+        p.drawLine(QPointF(5.4 * u, 9.4 * u), QPointF(10.6 * u, 9.4 * u))
+
+    elif name == "chat":
+        # Speech bubble with a tail at the bottom left
+        path = QPainterPath()
+        path.moveTo(4.6 * u, 2.8 * u)
+        path.lineTo(11.4 * u, 2.8 * u)
+        path.quadTo(13.6 * u, 2.8 * u, 13.6 * u, 5.0 * u)
+        path.lineTo(13.6 * u, 8.6 * u)
+        path.quadTo(13.6 * u, 10.8 * u, 11.4 * u, 10.8 * u)
+        path.lineTo(7.0 * u, 10.8 * u)
+        path.lineTo(4.0 * u, 13.4 * u)
+        path.lineTo(4.4 * u, 10.8 * u)
+        path.quadTo(2.4 * u, 10.6 * u, 2.4 * u, 8.6 * u)
+        path.lineTo(2.4 * u, 5.0 * u)
+        path.quadTo(2.4 * u, 2.8 * u, 4.6 * u, 2.8 * u)
+        p.drawPath(path)
+
+    elif name == "monitor":
+        p.drawRoundedRect(QRectF(2.0 * u, 2.8 * u, 12.0 * u, 8.4 * u), 1.6 * u, 1.6 * u)
+        p.drawLine(QPointF(8.0 * u, 11.4 * u), QPointF(8.0 * u, 13.4 * u))
+        p.drawLine(QPointF(5.4 * u, 13.4 * u), QPointF(10.6 * u, 13.4 * u))
+
+    elif name == "timer":
+        p.drawEllipse(QRectF(3.0 * u, 3.8 * u, 10.0 * u, 10.0 * u))
+        p.drawLine(QPointF(6.6 * u, 1.8 * u), QPointF(9.4 * u, 1.8 * u))
+        p.drawLine(QPointF(8.0 * u, 8.8 * u), QPointF(10.2 * u, 6.6 * u))
+
+    elif name == "folder":
+        path = QPainterPath()
+        path.moveTo(2.2 * u, 4.4 * u)
+        path.quadTo(2.2 * u, 3.0 * u, 3.6 * u, 3.0 * u)
+        path.lineTo(6.2 * u, 3.0 * u)
+        path.lineTo(7.6 * u, 4.6 * u)
+        path.lineTo(12.4 * u, 4.6 * u)
+        path.quadTo(13.8 * u, 4.6 * u, 13.8 * u, 6.0 * u)
+        path.lineTo(13.8 * u, 11.6 * u)
+        path.quadTo(13.8 * u, 13.0 * u, 12.4 * u, 13.0 * u)
+        path.lineTo(3.6 * u, 13.0 * u)
+        path.quadTo(2.2 * u, 13.0 * u, 2.2 * u, 11.6 * u)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    elif name == "clipboard":
+        p.drawRoundedRect(QRectF(3.4 * u, 3.4 * u, 9.2 * u, 10.6 * u), 1.6 * u, 1.6 * u)
+        p.drawRoundedRect(QRectF(5.8 * u, 1.8 * u, 4.4 * u, 2.6 * u), 0.9 * u, 0.9 * u)
+        p.drawLine(QPointF(5.8 * u, 7.6 * u), QPointF(10.2 * u, 7.6 * u))
+        p.drawLine(QPointF(5.8 * u, 10.2 * u), QPointF(8.8 * u, 10.2 * u))
+
+    elif name == "wand":
+        p.drawLine(QPointF(2.6 * u, 13.4 * u), QPointF(10.0 * u, 6.0 * u))
+        p.setBrush(c)
+        p.setPen(Qt.NoPen)
+        star = QPainterPath()
+        star.moveTo(12.0 * u, 1.6 * u)
+        star.quadTo(12.0 * u, 3.9 * u, 14.4 * u, 4.0 * u)
+        star.quadTo(12.0 * u, 4.1 * u, 12.0 * u, 6.4 * u)
+        star.quadTo(12.0 * u, 4.1 * u, 9.6 * u, 4.0 * u)
+        star.quadTo(12.0 * u, 3.9 * u, 12.0 * u, 1.6 * u)
+        p.drawPath(star)
+
+    elif name == "sliders":
+        for y, knob in ((4.2, 10.4), (8.0, 5.4), (11.8, 9.0)):
+            p.drawLine(QPointF(2.2 * u, y * u), QPointF(13.8 * u, y * u))
+        p.setBrush(QColor("#0A0B10"))
+        for y, knob in ((4.2, 10.4), (8.0, 5.4), (11.8, 9.0)):
+            p.drawEllipse(QPointF(knob * u, y * u), 1.7 * u, 1.7 * u)
+
     p.end()
     icon = QIcon(pm)
     _ICON_CACHE[key] = icon
     return icon
 
 
-def ensure_chevron_png(color: str = "#9D95B5") -> str:
+def ensure_chevron_png(color: str = "#A3A9B4") -> str:
     """Create a tiny cached PNG chevron for crisp QComboBox::down-arrow rendering."""
     import tempfile
     cache_path = Path(tempfile.gettempdir()) / f"aura_chevron_{color.lstrip('#')}.png"
@@ -173,10 +360,23 @@ def ensure_chevron_png(color: str = "#9D95B5") -> str:
 
 
 class ToggleSwitch(QCheckBox):
-    """Animated iOS/macOS style pill toggle switch (100% QCheckBox API compatible)."""
+    """Animated iOS/macOS style pill toggle switch (100% QCheckBox API compatible).
+
+    Long labels wrap onto more lines instead of forcing the window wider.
+    """
+
+    _TRACK_W = 38
+    _GAP = 10
+    _MIN_TEXT_W = 140
 
     def __init__(self, text: str = "", parent=None):
         super().__init__(text, parent)
+        # QCheckBox's own policy is (Minimum, Fixed): Minimum never lets a layout shrink the
+        # switch below its one-line width, so long labels pushed the page wider instead of wrapping,
+        # and Fixed capped a wrapped switch at one line of height, cutting off the second line.
+        policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred, QSizePolicy.CheckBox)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         self._offset = 0.0
         self._anim = QPropertyAnimation(self, b"thumb_offset", self)
         self._anim.setDuration(160)
@@ -204,9 +404,31 @@ class ToggleSwitch(QCheckBox):
         self._offset = 1.0 if checked else 0.0
         self.update()
 
+    def _label_height(self, width: int) -> int:
+        self.ensurePolished()  # measure with the stylesheet font, not the default one
+        text_w = max(10, width - self._TRACK_W - self._GAP)
+        rect = self.fontMetrics().boundingRect(QRect(0, 0, text_w, 10000), Qt.TextWordWrap, self.text())
+        return rect.height()
+
     def sizeHint(self):
-        sz = super().sizeHint()
-        return sz.expandedTo(QRectF(0, 0, 56 + len(self.text()) * 7, 26).size().toSize())
+        if not self.text():
+            return QSize(self._TRACK_W + 4, 26)
+        width = self._TRACK_W + self._GAP + self.fontMetrics().horizontalAdvance(self.text()) + 6
+        return QSize(width, max(26, self.fontMetrics().height() + 8))
+
+    def minimumSizeHint(self):
+        if not self.text():
+            return QSize(self._TRACK_W + 4, 26)
+        width = min(self.sizeHint().width(), self._TRACK_W + self._GAP + self._MIN_TEXT_W)
+        return QSize(width, 26)
+
+    def hasHeightForWidth(self) -> bool:
+        return bool(self.text())
+
+    def heightForWidth(self, width: int) -> int:
+        label_h = self._label_height(width)
+        # Wrapped labels get extra room so descenders (g, y, p) on the last line are not cut off
+        return max(26, label_h + (6 if label_h <= self.fontMetrics().height() else 12))
 
     def hitButton(self, pos) -> bool:
         return self.contentsRect().contains(pos)
@@ -219,15 +441,15 @@ class ToggleSwitch(QCheckBox):
         y = (self.height() - track_h) / 2.0
         track_rect = QRectF(0.0, y, track_w, track_h)
 
-        # Interpolate obsidian track -> luminous violet
+        # Interpolate graphite track -> teal
         t = max(0.0, min(1.0, self._offset))
         if self.isChecked() and t == 0.0:
             t = 1.0
-        r = int(38 + t * (108 - 38))
-        g = int(31 + t * (56 - 31))
-        b = int(58 + t * (247 - 58))
+        r = int(35 + t * (45 - 35))
+        g = int(38 + t * (212 - 38))
+        b = int(52 + t * (191 - 52))
         p.setBrush(QColor(r, g, b))
-        p.setPen(QPen(QColor(184, 124, 248, 95 if t > 0.5 else 55), 1.0))
+        p.setPen(QPen(QColor(94, 234, 212, 120) if t > 0.5 else QColor(58, 64, 82), 1.0))
         p.drawRoundedRect(track_rect, track_h / 2.0, track_h / 2.0)
 
         # Crisp sliding thumb
@@ -235,14 +457,14 @@ class ToggleSwitch(QCheckBox):
         thumb_x = 3.0 + t * (track_w - thumb_d - 6.0)
         thumb_y = y + (track_h - thumb_d) / 2.0
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF") if t > 0.2 else QColor("#B4ACC8"))
+        p.setBrush(QColor("#05201B") if t > 0.5 else QColor("#A3A9B4"))
         p.drawEllipse(QRectF(thumb_x, thumb_y, thumb_d, thumb_d))
 
         # Label text cleanly aligned right of switch
         if self.text():
-            p.setPen(QColor("#E4E4E7") if self.isEnabled() else QColor("#71717A"))
+            p.setPen(QColor("#C7CBDA") if self.isEnabled() else QColor("#5A6072"))
             text_rect = QRectF(track_w + 10.0, 0.0, max(10.0, self.width() - track_w - 10.0), float(self.height()))
-            p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self.text())
+            p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft | Qt.TextWordWrap, self.text())
 
         p.end()
 
@@ -359,7 +581,7 @@ class WindowsTaskbarController:
             pm.fill(Qt.transparent)
             p = QPainter(pm)
             p.setRenderHint(QPainter.Antialiasing, True)
-            p.setPen(QPen(QColor("#0D0B14"), 2.0))
+            p.setPen(QPen(QColor("#0A0B10"), 2.0))
             p.setBrush(QColor(hex_color))
             p.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0))
             p.end()

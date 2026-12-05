@@ -1523,6 +1523,20 @@ class LocalAIEngine:
         ):
             _add("read_clipboard", "copy_to_clipboard", "read_selection", "replace_selection", "save_note", "run_macro")
 
+        # Productivity: reminders, to-dos, layouts, notes, calendar, file contents, meetings, undo
+        if re.search(r"\b(remind|reminder|to-?do|todo|task|tasks)\b", lower_q):
+            _add("add_reminder", "add_todo", "list_tasks", "complete_todo")
+        if re.search(r"\b(layout|arrange|windows)\b", lower_q):
+            _add("window_layout")
+        if re.search(r"\b(calendar|meeting|meetings|schedule|agenda|email|emails|inbox|mail)\b", lower_q):
+            _add("calendar", "meeting_notes")
+        if re.search(r"\b(mentions?|containing|contains|inside\s+files?|talks\s+about)\b", lower_q):
+            _add("search_file_contents")
+        if re.search(r"\b(undo|revert|take\s+that\s+back)\b", lower_q):
+            _add("undo_last_action")
+        if re.search(r"\b(digest|my\s+day|obsidian|notion)\b", lower_q):
+            _add("daily_digest", "save_answer_to_notes")
+
         # Screen capture fallback tool (when user explicitly asks to look/check screen mid-task)
         if re.search(r"\b(screen|window|monitor|display|screenshot|showing)\b", lower_q) and re.search(
             r"\b(check|see|look|capture|snap|watch)\b", lower_q
@@ -1708,17 +1722,23 @@ class LocalAIEngine:
                 "explain", "summarize", "summary", "compare", "steps", "debug",
                 "fix", "code", "draft", "write", "analyze", "describe",
             )
-            if any(tok in lower_q for tok in long_voice_triggers) or len(lower_q) > 120:
-                return 220
-            return 72
+            base = 220 if (any(tok in lower_q for tok in long_voice_triggers) or len(lower_q) > 120) else 72
+            try:
+                from productivity.answer_style import token_budget
+                return token_budget(base)
+            except Exception:
+                return base
 
         long_triggers = (
             "explain", "summarize", "summary", "compare", "list", "write", "draft",
             "fix", "debug", "analyze", "how to", "steps", "why ", "email", "code", "describe",
         )
-        if any(tok in lower_q for tok in long_triggers) or len(lower_q) > 120:
-            return 260
-        return 88
+        base = 260 if (any(tok in lower_q for tok in long_triggers) or len(lower_q) > 120) else 88
+        try:
+            from productivity.answer_style import token_budget
+            return token_budget(base)
+        except Exception:
+            return base
 
     def _prepare_llm_messages(
         self,
@@ -1768,6 +1788,9 @@ class LocalAIEngine:
                             "\n[Instruction: Transform the highlighted text above and call the "
                             "replace_selection tool with the improved text so it pastes back cleanly.]"
                         )
+                else:
+                    prompt_text += ("\n\n[Nothing is selected in the window behind AURA. Say so in one "
+                                    "sentence and ask the user to highlight the text first.]")
             except Exception:
                 pass
 
@@ -1842,6 +1865,16 @@ class LocalAIEngine:
 
         if user_header_parts:
             prompt_text = "\n".join(user_header_parts) + "\n\n" + prompt_text
+
+        # Answer length (Brief / Normal / Detailed) rides in the user turn; the system prompt stays fixed
+        if not is_pure_greeting and not has_screen_context:
+            try:
+                from productivity.answer_style import offline_instruction
+                length_note = offline_instruction()
+                if length_note:
+                    prompt_text += f"\n\n[Answer length: {length_note}]"
+            except Exception:
+                pass
 
         messages: List[Dict[str, Any]] = [
             {
@@ -2112,6 +2145,54 @@ class LocalAIEngine:
 
         return self._builtin_offline_reasoning(clean_text, user_text)
 
+    def complete(self, instruction: str, text: str, max_tokens: int = 400,
+                 image_bytes: Optional[bytes] = None) -> Optional[str]:
+        """One self-contained text job (rewrite, translate, summarise) on the offline model.
+
+        Unlike generate_response this never runs PC commands, adds no chat history, memory or
+        screen context, and leaves the conversation untouched: the text is data, not a request.
+        With image_bytes and a vision model loaded, the picture is looked at too.
+        """
+        if not (text or "").strip() and not image_bytes:
+            return None
+        if image_bytes:
+            try:
+                answer = self._answer_screen_with_vision(
+                    f"{instruction}\n\n{text}".strip(),
+                    pre_captured_context={"ok": True, "window_title": "Selected area",
+                                          "image_bytes": image_bytes, "ocr_text": text or ""},
+                )
+                if answer:
+                    return answer
+            except Exception as e:
+                logger.debug("Vision pass skipped: %s", e)
+            if not (text or "").strip():
+                return None
+        if self._llm_model is None and self._vision_model is None:
+            if not self.load_llm():
+                return None
+        model = self._llm_model if self._llm_model is not None else self._vision_model
+        lock = self._llm_lock if self._llm_model is not None else self._vision_lock
+        if model is None:
+            return None
+        messages = [
+            {"role": "system", "content": (
+                "You are a precise writing assistant. Follow the instruction exactly and output only "
+                "the result, with no preamble, quotes or explanation of what you changed.")},
+            {"role": "user", "content": f"{instruction}\n\n<<<\n{text.strip()}\n>>>"},
+        ]
+        try:
+            with lock:
+                res = model.create_chat_completion(
+                    messages=messages, max_tokens=max(64, int(max_tokens)), temperature=0.2)
+            out = res["choices"][0]["message"].get("content") or ""
+        except Exception as e:
+            logger.warning("Offline text job failed: %s", e)
+            return None
+        out = self._sanitize_model_output(out).strip()
+        out = re.sub(r"^(?:<<<|>>>)\s*|\s*(?:<<<|>>>)$", "", out).strip()
+        return out or None
+
     def _try_ollama_response(self, prompt: str) -> Optional[str]:
         """Query local Ollama server if running on localhost:11434."""
         now = time.time()
@@ -2233,8 +2314,12 @@ class LocalAIEngine:
             expr = re.sub(r"\btimes\b|\bmultiplied by\b", "*", expr)
             expr = re.sub(r"\bdivided by\b", "/", expr)
             expr = re.sub(r"\bto the power of\b", "**", expr)
+            expr = re.sub(r"(?<=\d)\s*[x×]\s*(?=\d)", " * ", expr)
+            expr = expr.replace("÷", "/")
 
-            calc_match = re.search(r"(\d+(?:\.\d+)?\s*[\+\-\*\/\%]\s*\d+(?:\.\d+)?)", expr)
+            # The whole chain ("7 * 8 / 4", "10 - 3 + 2"), not just the first pair of numbers
+            calc_match = re.search(
+                r"(\d+(?:\.\d+)?(?:\s*(?:\*\*|[\+\-\*\/\%])\s*\d+(?:\.\d+)?)+)", expr)
             if calc_match:
                 candidate = calc_match.group(1)
                 import ast
@@ -2256,6 +2341,8 @@ class LocalAIEngine:
                     elif isinstance(node, ast.BinOp):
                         left = eval_expr(node.left)
                         right = eval_expr(node.right)
+                        if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                            raise ValueError("exponent too large")
                         return operators[type(node.op)](left, right)
                     elif isinstance(node, ast.UnaryOp):
                         operand = eval_expr(node.operand)
@@ -2265,16 +2352,23 @@ class LocalAIEngine:
 
                 parsed = ast.parse(candidate, mode="eval")
                 result = eval_expr(parsed.body)
-                return f"The answer is {result:g}."
+                if isinstance(result, float) and result.is_integer() and abs(result) < 1e15:
+                    result = int(result)
+                if isinstance(result, int):
+                    shown = str(result)
+                else:
+                    shown = f"{round(result, 6):.10g}"
+                return f"The answer is {shown}."
         except Exception:
             return None
         return None
 
     def _synthesize_piper(self, text: str, target_sample_rate: int = 24000) -> Optional[bytes]:
         """Synthesize natural neural speech via Piper ONNX and resample cleanly to target_sample_rate."""
-        if self._piper_voice is None:
-            if not self.load_tts():
-                return None
+        # load_tts() returns at once when the selected voice is already loaded, and swaps
+        # it in when the user picked another voice since the last reply.
+        if not self.load_tts():
+            return None
 
         try:
             with self._tts_lock:

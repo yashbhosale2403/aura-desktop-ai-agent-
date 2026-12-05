@@ -8,14 +8,20 @@ and rich voice profile mappings (Indian, American, British).
 from typing import Optional, List, Dict
 from google.genai import types
 
+# Answer only the newest question, but keep earlier turns as context so follow-ups
+# ("where do I live?", "and its population?") work. A stricter "never reference previous
+# questions" rule made Gemini Live forget facts from the turn before.
+CONVERSATION_CONTEXT_RULE = (
+    "Answer the user's latest question. Use earlier turns of this conversation as context "
+    "(names, places, what 'it' or 'that' refers to), but never repeat, summarize or prefix "
+    "your reply with earlier answers."
+)
+
 # Base brevity instruction
 SYSTEM_INSTRUCTION = (
     "You are an extremely concise personal voice assistant.\n\n"
     "Answer the user's question directly.\n\n"
-    "CRITICAL INSTRUCTION - IMMEDIATE TURN ONLY:\n"
-    "Answer ONLY the user's latest question asked in the current turn.\n"
-    "Never repeat, summarize, reference, or prefix your response with answers to previous questions from this conversation.\n"
-    "Do not mention what you previously said. Each answer must be completely fresh, independent, and strictly answer only the immediate question asked right now.\n\n"
+    f"{CONVERSATION_CONTEXT_RULE}\n\n"
     "Use one word whenever possible.\n\n"
     "Otherwise, use exactly one short sentence, ideally fewer than 12 words.\n\n"
     "Never provide lengthy explanations, introductions, greetings, unnecessary examples, bullet points or repeated questions.\n\n"
@@ -220,20 +226,37 @@ def get_voice_profile(voice_identifier: Optional[str] = None) -> Dict[str, str]:
     return VOICE_PROFILES[0]
 
 
-def build_system_instruction(voice_identifier: str = "Aoede", language: Optional[str] = None) -> str:
+def build_system_instruction(voice_identifier: str = "Aoede", language: Optional[str] = None,
+                             short_answers: bool = True, length: Optional[str] = None) -> str:
     """Generate dynamic system instruction conditioned on vocal style, accent, and brevity."""
     profile = get_voice_profile(voice_identifier)
     vocal_dir = profile.get("vocal_direction", "")
     accent = profile.get("accent", "Indian English")
     lang = language or accent or "Indian English"
 
+    if length not in ("brief", "normal", "detailed"):
+        length = "brief" if short_answers else "normal"
+    brevity = {
+        "brief": [
+            "Use one word whenever possible.",
+            "Otherwise, use exactly one short sentence, ideally fewer than 12 words.",
+            "Never provide lengthy explanations, introductions, greetings, unnecessary examples, bullet points or repeated questions.",
+        ],
+        "normal": [
+            "Keep answers brief: one to three short sentences, unless the user asks for more detail.",
+            "Never provide introductions, greetings, bullet points or repeated questions.",
+        ],
+        "detailed": [
+            "Give complete answers: cover the key points, with steps or a short example where it helps, in up to eight sentences.",
+            "Never provide introductions, greetings or repeated questions.",
+        ],
+    }[length]
     parts = [
-        "You are an extremely concise personal voice assistant.",
+        "You are a helpful personal voice assistant." if length == "detailed"
+        else "You are an extremely concise personal voice assistant.",
         "Answer the user's question directly.",
-        "CRITICAL INSTRUCTION - IMMEDIATE TURN ONLY: Answer ONLY the user's latest question asked in the current turn. Never repeat, summarize, reference, or prefix your response with answers to previous questions from this conversation. Each answer must be completely fresh, independent, and strictly answer only the immediate question asked right now.",
-        "Use one word whenever possible.",
-        "Otherwise, use exactly one short sentence, ideally fewer than 12 words.",
-        "Never provide lengthy explanations, introductions, greetings, unnecessary examples, bullet points or repeated questions.",
+        CONVERSATION_CONTEXT_RULE,
+        *brevity,
         "Do not say 'Sure', 'Of course', or 'Certainly'.",
         "Do not repeat the user's question.",
         "Speak clearly, fluently, and naturally with clear pronunciation from start to finish at a steady, comfortable pace.",
@@ -251,6 +274,30 @@ def build_system_instruction(voice_identifier: str = "Aoede", language: Optional
     return "\n\n".join(parts)
 
 
+def live_generation_settings() -> dict:
+    """Answer length and creativity from Settings (ai.max_output_tokens, ai.temperature,
+    ai.short_answer_strict), clamped to values Gemini Live accepts."""
+    try:
+        from settings.settings_manager import settings_manager
+        tokens = settings_manager.get("ai.max_output_tokens", 1000)
+        temp = settings_manager.get("ai.temperature", 0.3)
+        strict = settings_manager.get("ai.short_answer_strict", True)
+        from productivity.answer_style import current_length
+        length = current_length(for_cloud=True)
+    except Exception:
+        tokens, temp, strict, length = 1000, 0.3, True, "brief"
+    try:
+        tokens = max(200, min(8192, int(tokens)))
+    except (TypeError, ValueError):
+        tokens = 1000
+    try:
+        temp = max(0.0, min(2.0, float(temp)))
+    except (TypeError, ValueError):
+        temp = 0.3
+    return {"max_output_tokens": tokens, "temperature": temp, "short_answers": length == "brief",
+            "length": length}
+
+
 def build_live_config(
     voice_name: str = "Aoede",
     system_instruction: Optional[str] = None,
@@ -259,13 +306,16 @@ def build_live_config(
     resumption_handle: Optional[str] = None,
     language: Optional[str] = None,
     enable_tools: bool = True,
+    short_answers: bool = True,
+    length: Optional[str] = None,
 ) -> types.LiveConnectConfig:
     """Build types.LiveConnectConfig with audio modality, brevity, and authentic human voice conditioning."""
     profile = get_voice_profile(voice_name)
     actual_voice_name = profile.get("voice_name", "Aoede")
 
     if system_instruction is None:
-        instruction_text = build_system_instruction(voice_identifier=voice_name, language=language)
+        instruction_text = build_system_instruction(voice_identifier=voice_name, language=language,
+                                                    short_answers=short_answers, length=length)
     else:
         instruction_text = system_instruction
 

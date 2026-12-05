@@ -1,0 +1,342 @@
+.voice__grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  align-items: center;
+}
+
+.voice__stage {
+  position: relative;
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  container-type: inline-size;
+}
+
+.voice__stage::before {
+  content: '';
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(162, 89, 255, 0.28), rgba(34, 211, 238, 0.08) 50%, transparent 70%);
+  filter: blur(20px);
+}
+
+.voice__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.voice__orbit {
+  position: absolute;
+  inset: 0;
+  animation: spin 80s linear infinite;
+}
+
+.voice__name {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: rotate(var(--a)) translateY(calc(-50cqi + 1.4rem)) rotate(calc(var(--a) * -1));
+}
+
+.voice__name span {
+  display: block;
+  transform: translate(-50%, -50%);
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  color: var(--ink-2);
+  background: rgba(10, 12, 26, 0.75);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+  animation: spin 80s linear infinite reverse;
+}
+
+.voice__core {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  text-align: center;
+}
+
+.voice__core strong {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.5rem, 2.6vw, 2.2rem);
+  letter-spacing: -0.03em;
+}
+
+.voice__core-k,
+.voice__core-s {
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.voice__core-k {
+  color: var(--cyan);
+}
+
+.voice__panels {
+  display: grid;
+  gap: 1rem;
+}
+
+.voice__card {
+  padding: 1.3rem 1.4rem;
+  display: grid;
+  gap: 1rem;
+  border-radius: var(--radius-lg);
+}
+
+.voice__card-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.voice__card-head svg {
+  color: var(--cyan);
+}
+
+.voice__note {
+  font-size: 0.84rem;
+}
+
+/* Chimes */
+.chimes {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.5rem;
+}
+
+.chime {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  padding: 0.95rem 0.3rem 0.8rem;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.74rem;
+  color: var(--ink-2);
+  overflow: hidden;
+  transition: all 0.35s var(--ease-out);
+}
+
+.chime svg {
+  color: var(--lavender);
+  transition: transform 0.5s var(--ease-spring), color 0.3s;
+}
+
+.chime:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  transform: translateY(-3px);
+}
+
+.chime:hover svg {
+  transform: scale(1.2) rotate(-8deg);
+}
+
+.chime:active {
+  transform: scale(0.95);
+}
+
+.chime.is-playing {
+  color: var(--ink);
+  border-color: rgba(34, 211, 238, 0.6);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.chime.is-playing svg {
+  color: var(--cyan);
+}
+
+.chime.is-playing::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  width: 20px;
+  height: 20px;
+  margin: -10px;
+  border-radius: 50%;
+  border: 1px solid var(--cyan);
+  animation: chimeRing 0.9s var(--ease-out) forwards;
+}
+
+@keyframes chimeRing {
+  to {
+    transform: scale(6);
+    opacity: 0;
+  }
+}
+
+.speed {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.speed__k {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.7rem;
+  color: var(--ink-3);
+}
+
+.speed__pills {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line);
+}
+
+.speed__pill {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  transition: all 0.35s var(--ease-out);
+}
+
+.speed__pill.is-active {
+  color: #05060d;
+  background: var(--cyan);
+  box-shadow: 0 0 18px -4px var(--cyan);
+}
+
+/* Piper */
+.piper {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+
+.piper__v {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.8rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  transition: border-color 0.3s, transform 0.4s var(--ease-out);
+}
+
+.piper__v:hover {
+  border-color: rgba(232, 96, 172, 0.5);
+  transform: translateY(-3px);
+}
+
+.piper__v strong {
+  font-size: 0.95rem;
+}
+
+.piper__v small {
+  font-size: 0.7rem;
+  color: var(--ink-3);
+  line-height: 1.3;
+}
+
+.piper__wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  margin-bottom: 0.3rem;
+}
+
+.piper__wave i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--magenta);
+  animation: waveBar 0.8s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -0.2s);
+}
+
+.piper__wave i:nth-child(2) {
+  animation-delay: calc(var(--i) * -0.2s - 0.3s);
+}
+.piper__wave i:nth-child(3) {
+  animation-delay: calc(var(--i) * -0.2s - 0.55s);
+}
+.piper__wave i:nth-child(4) {
+  animation-delay: calc(var(--i) * -0.2s - 0.15s);
+}
+
+/* Whisper */
+.whisper {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.whisper__t {
+  position: relative;
+  display: block;
+  padding: 0.45rem 0.75rem;
+  border-radius: 9px;
+  font-size: 0.76rem;
+  color: var(--ink);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+.whisper__t i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--w);
+  z-index: -1;
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.22), rgba(162, 89, 255, 0.08));
+  transform-origin: left;
+}
+
+.voice[data-live='true'] .whisper__t i {
+  animation: barGrow2 1.6s var(--ease-out) both;
+}
+
+@keyframes barGrow2 {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 1000px) {
+  .voice__grid {
+    grid-template-columns: 1fr;
+  }
+  .voice__stage {
+    max-width: 520px;
+  }
+}
+
+@media (max-width: 560px) {
+  .chimes {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .piper {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .voice__name span {
+    font-size: 0.62rem;
+    padding: 0.2rem 0.5rem;
+  }
+}

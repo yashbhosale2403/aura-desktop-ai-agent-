@@ -9,6 +9,7 @@ Provides instant access to:
 - Start / Full Dashboard, Settings, and Quit controls
 """
 
+import html
 import logging
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -21,6 +22,9 @@ from PySide6.QtGui import QColor, QFont, QIcon, QGuiApplication
 from security.credential_manager import CredentialManager
 from controllers.push_to_talk import PushToTalkController, AssistantState
 from settings.settings_manager import settings_manager
+from ui.privacy_status import mic_status
+from ui.shortcut_label import talk_hint
+from ui.theme import primary_button_qss, ghost_button_qss, danger_button_qss
 from ui.theme import (
     COLOR_BG_ROOT, COLOR_BG_CARD, COLOR_BG_INPUT,
     COLOR_AURA_VIOLET, COLOR_AURA_INDIGO, COLOR_AURA_LAVENDER,
@@ -30,6 +34,11 @@ from ui.theme import (
 from ui.ui_kit import apply_dark_dwm_frame
 
 logger = logging.getLogger("AURA.TrayQuickPanel")
+
+
+def _engine_badge_text() -> str:
+    mode = settings_manager.get("ai.engine_mode", "cloud")
+    return {"local": "💻 Offline", "hybrid": "🔀 Hybrid"}.get(mode, "☁️ Cloud")
 
 
 class PushToTalkTouchButton(QPushButton):
@@ -74,30 +83,29 @@ class PushToTalkTouchButton(QPushButton):
             self.setText("LISTENING... (RELEASE TO SEND)")
             self.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: {COLOR_AURA_CORAL};
-                    color: #0D0B14;
+                    background-color: #99F6E4;
+                    color: #05201B;
                     font-size: 12px;
                     font-weight: 800;
                     letter-spacing: 0.5px;
                     border: none;
-                    border-radius: 9999px;
+                    border-radius: 10px;
                 }}
             """)
         else:
             self.setText("HOLD TO SPEAK")
             self.setStyleSheet(f"""
                 QPushButton {{
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {COLOR_AURA_INDIGO}, stop:1 {COLOR_AURA_VIOLET});
-                    color: #FFFFFF;
+                    background-color: #5EEAD4;
+                    color: #05201B;
                     font-size: 12px;
                     font-weight: 700;
                     letter-spacing: 0.5px;
-                    border: 1px solid rgba(184, 124, 248, 0.35);
-                    border-radius: 9999px;
+                    border: none;
+                    border-radius: 10px;
                 }}
-                QPushButton:hover {{
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {COLOR_AURA_VIOLET}, stop:1 {COLOR_AURA_LAVENDER});
-                }}
+                QPushButton:hover {{ background-color: #7FF0DE; }}
+                QPushButton:pressed {{ background-color: #2DD4BF; }}
             """)
 
 
@@ -135,7 +143,7 @@ class TrayQuickPanel(QWidget):
         self.setStyleSheet(f"""
             QWidget#TrayQuickPanelRoot {{
                 background-color: {COLOR_BG_ROOT};
-                border: 1px solid rgba(184, 124, 248, 0.28);
+                border: 1px solid rgba(94, 234, 212, 0.28);
                 border-radius: 20px;
             }}
             QLabel {{
@@ -145,30 +153,30 @@ class TrayQuickPanel(QWidget):
             QLineEdit {{
                 background-color: {COLOR_BG_INPUT};
                 color: {COLOR_TEXT_PRIMARY};
-                border: 1px solid rgba(184, 124, 248, 0.22);
+                border: 1px solid rgba(94, 234, 212, 0.22);
                 border-radius: 10px;
                 padding: 8px 12px;
                 font-size: 12px;
             }}
             QLineEdit:focus {{
                 border: 1px solid {COLOR_AURA_LAVENDER};
-                background-color: #19142B;
+                background-color: #161922;
             }}
             QCheckBox {{
                 color: {COLOR_TEXT_SECONDARY};
-                font-size: 11px;
+                font-size: 12px;
                 spacing: 8px;
             }}
             QCheckBox::indicator {{
                 width: 15px;
                 height: 15px;
                 border-radius: 4px;
-                border: 1px solid rgba(184, 124, 248, 0.35);
+                border: 1px solid rgba(94, 234, 212, 0.35);
                 background: {COLOR_BG_CARD};
             }}
             QCheckBox::indicator:checked {{
-                background: {COLOR_AURA_VIOLET};
-                border: 1px solid {COLOR_AURA_LAVENDER};
+                background: #5EEAD4;
+                border: 1px solid #5EEAD4;
             }}
         """)
 
@@ -203,7 +211,7 @@ class TrayQuickPanel(QWidget):
         title = QLabel("AURA")
         title.setStyleSheet("font-size: 16px; font-weight: 800; color: #FFFFFF; letter-spacing: 1px;")
         subtitle = QLabel("Voice Intelligence")
-        subtitle.setStyleSheet("font-size: 10px; color: #86868B;")
+        subtitle.setStyleSheet("font-size: 12px; color: #8F96A3;")
         title_layout.addWidget(title)
         title_layout.addWidget(subtitle)
         header.addLayout(title_layout)
@@ -211,29 +219,28 @@ class TrayQuickPanel(QWidget):
         header.addStretch()
 
         # Engine mode indicator badge
-        is_local = (settings_manager.get("ai.engine_mode", "cloud") == "local")
-        self.engine_badge = QLabel("💻 Model" if is_local else "☁️ API Key")
+        self.engine_badge = QLabel(_engine_badge_text())
         self.engine_badge.setStyleSheet(f"""
             background-color: {COLOR_BG_CARD};
             color: {COLOR_TEXT_SECONDARY};
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 600;
             padding: 3px 9px;
-            border-radius: 9999px;
-            border: 1px solid rgba(184, 124, 248, 0.22);
+            border-radius: 10px;
+            border: 1px solid rgba(94, 234, 212, 0.22);
         """)
         header.addWidget(self.engine_badge)
 
         # State badge (Luminous Violet capsule pill)
         self.badge_label = QLabel("Ready")
         self.badge_label.setStyleSheet(f"""
-            background-color: rgba(108, 56, 247, 0.16);
+            background-color: rgba(94, 234, 212, 0.10);
             color: {COLOR_AURA_LAVENDER};
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             padding: 4px 12px;
-            border-radius: 9999px;
-            border: 1px solid rgba(184, 124, 248, 0.35);
+            border-radius: 11px;
+            border: 1px solid rgba(94, 234, 212, 0.35);
         """)
         header.addWidget(self.badge_label)
 
@@ -244,14 +251,14 @@ class TrayQuickPanel(QWidget):
         btn_close.setStyleSheet("""
             QPushButton {
                 background: transparent;
-                color: #86868B;
-                font-size: 11px;
+                color: #8F96A3;
+                font-size: 12px;
                 font-weight: bold;
                 border: none;
                 border-radius: 12px;
             }
             QPushButton:hover {
-                background: #1C1C1E;
+                background: #11131A;
                 color: #FFFFFF;
             }
         """)
@@ -262,10 +269,11 @@ class TrayQuickPanel(QWidget):
 
         # 2. Strict Privacy & Security Guarantee Banner
         privacy_card = QFrame()
+        privacy_card.setObjectName("PrivacyCard")
         privacy_card.setStyleSheet(f"""
-            QFrame {{
+            QFrame#PrivacyCard {{
                 background-color: {COLOR_BG_CARD};
-                border: 1px solid rgba(184, 124, 248, 0.18);
+                border: 1px solid rgba(94, 234, 212, 0.18);
                 border-radius: 12px;
                 padding: 8px 10px;
             }}
@@ -274,14 +282,16 @@ class TrayQuickPanel(QWidget):
         privacy_layout.setContentsMargins(8, 6, 8, 6)
         privacy_layout.setSpacing(8)
 
-        lock_icon = QLabel("🔒")
-        lock_icon.setStyleSheet("font-size: 13px;")
-        privacy_layout.addWidget(lock_icon)
+        self.privacy_icon = QLabel("🔒")
+        self.privacy_icon.setStyleSheet("font-size: 13px;")
+        privacy_layout.addWidget(self.privacy_icon)
 
-        privacy_text = QLabel("<b>Strict Privacy Active:</b> Microphone stream is closed.<br>Zero audio recorded or transmitted until triggered.")
-        privacy_text.setStyleSheet("font-size: 10px; color: #86868B; line-height: 1.3;")
-        privacy_text.setWordWrap(True)
-        privacy_layout.addWidget(privacy_text, 1)
+        # Filled from the real switches each time the panel opens (see _refresh_privacy_text)
+        self.privacy_text = QLabel()
+        self.privacy_text.setStyleSheet("font-size: 12px; color: #A3A9B4; line-height: 1.3;")
+        self.privacy_text.setWordWrap(True)
+        privacy_layout.addWidget(self.privacy_text, 1)
+        self._refresh_privacy_text()
 
         layout.addWidget(privacy_card)
 
@@ -291,12 +301,12 @@ class TrayQuickPanel(QWidget):
 
         key_header = QHBoxLayout()
         key_label = QLabel("AURA API Credentials")
-        key_label.setStyleSheet("font-size: 11px; font-weight: 700; color: #86868B; letter-spacing: 0.8px;")
+        key_label.setStyleSheet("font-size: 12px; font-weight: 700; color: #8F96A3; letter-spacing: 0.8px;")
         key_header.addWidget(key_label)
         key_header.addStretch()
 
         self.key_status_label = QLabel("Checking...")
-        self.key_status_label.setStyleSheet("font-size: 10px; color: #86868B;")
+        self.key_status_label.setStyleSheet("font-size: 12px; color: #8F96A3;")
         key_header.addWidget(self.key_status_label)
         key_section.addLayout(key_header)
 
@@ -317,12 +327,12 @@ class TrayQuickPanel(QWidget):
             QPushButton {{
                 background-color: {COLOR_BG_CARD};
                 color: {COLOR_TEXT_SECONDARY};
-                border: 1px solid rgba(184, 124, 248, 0.22);
+                border: 1px solid rgba(94, 234, 212, 0.22);
                 border-radius: 8px;
                 font-size: 12px;
             }}
             QPushButton:hover {{
-                background-color: #231A36;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
             }}
         """)
@@ -332,19 +342,7 @@ class TrayQuickPanel(QWidget):
         self.btn_save_key = QPushButton("Save")
         self.btn_save_key.setFixedSize(54, 34)
         self.btn_save_key.setCursor(Qt.PointingHandCursor)
-        self.btn_save_key.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {COLOR_AURA_VIOLET};
-                color: #FFFFFF;
-                font-size: 11px;
-                font-weight: 600;
-                border: none;
-                border-radius: 8px;
-            }}
-            QPushButton:hover {{
-                background-color: #7D4DF9;
-            }}
-        """)
+        self.btn_save_key.setStyleSheet(primary_button_qss(font_px=12, pad="0px 14px", radius=8))
         self.btn_save_key.clicked.connect(self._save_key)
         input_row.addWidget(self.btn_save_key)
 
@@ -352,7 +350,7 @@ class TrayQuickPanel(QWidget):
 
         # "Remember" Checkbox
         remember_row = QHBoxLayout()
-        self.chk_remember = QCheckBox("Remember securely in Windows Vault (DPAPI)")
+        self.chk_remember = QCheckBox("Remember my key (stored securely by Windows)")
         self.chk_remember.setChecked(True)
         remember_row.addWidget(self.chk_remember)
         key_section.addLayout(remember_row)
@@ -362,7 +360,7 @@ class TrayQuickPanel(QWidget):
         # Hairline Divider
         divider1 = QFrame()
         divider1.setFrameShape(QFrame.HLine)
-        divider1.setStyleSheet("background-color: #242426; max-height: 1px;")
+        divider1.setStyleSheet("background-color: #12141C; max-height: 1px;")
         layout.addWidget(divider1)
 
         # 4. Tactile Push-to-Talk Button
@@ -374,19 +372,21 @@ class TrayQuickPanel(QWidget):
         self.ptt_button.ptt_released.connect(self.controller.on_key_up)
         ptt_section.addWidget(self.ptt_button)
 
-        shortcut_hint = QLabel("Hold shortcut key (<b>F8</b> / <b>Copilot Key</b>) or click above")
-        shortcut_hint.setStyleSheet("font-size: 10px; color: #86868B;")
-        shortcut_hint.setAlignment(Qt.AlignCenter)
-        ptt_section.addWidget(shortcut_hint)
+        # Shows the shortcut actually set (refreshed each time the panel opens)
+        self.shortcut_hint = QLabel(talk_hint("the button above"))
+        self.shortcut_hint.setStyleSheet("font-size: 12px; color: #A3A9B4;")
+        self.shortcut_hint.setAlignment(Qt.AlignCenter)
+        ptt_section.addWidget(self.shortcut_hint)
 
         layout.addLayout(ptt_section)
 
         # 5. Quick Answer Card (Luminous Violet Inset Card with Copy Pill)
         self.answer_card = QFrame()
+        self.answer_card.setObjectName("AnswerCard")
         self.answer_card.setStyleSheet("""
-            QFrame {
-                background-color: #161122;
-                border: 1px solid rgba(184, 124, 248, 0.24);
+            QFrame#AnswerCard {
+                background-color: #12141C;
+                border: 1px solid rgba(94, 234, 212, 0.24);
                 border-radius: 14px;
                 padding: 12px;
             }
@@ -397,7 +397,7 @@ class TrayQuickPanel(QWidget):
 
         ans_hdr_row = QHBoxLayout()
         self.answer_header = QLabel("AURA")
-        self.answer_header.setStyleSheet(f"font-size: 10px; font-weight: 800; color: {COLOR_AURA_LAVENDER}; letter-spacing: 1.5px;")
+        self.answer_header.setStyleSheet(f"font-size: 12px; font-weight: 800; color: {COLOR_AURA_LAVENDER}; letter-spacing: 1.1px;")
         ans_hdr_row.addWidget(self.answer_header)
         ans_hdr_row.addStretch()
 
@@ -406,18 +406,18 @@ class TrayQuickPanel(QWidget):
         self.btn_new_topic.setToolTip("Start a new topic and flush context (zero prior bias)")
         self.btn_new_topic.setStyleSheet(f"""
             QPushButton {{
-                background-color: rgba(108, 56, 247, 0.18);
+                background-color: rgba(94, 234, 212, 0.11);
                 color: {COLOR_AURA_LAVENDER};
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.35);
+                border-radius: 10px;
+                border: 1px solid rgba(94, 234, 212, 0.35);
             }}
             QPushButton:hover {{
-                background-color: rgba(108, 56, 247, 0.32);
+                background-color: rgba(94, 234, 212, 0.19);
                 color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.65);
+                border: 1px solid rgba(94, 234, 212, 0.65);
             }}
         """)
         self.btn_new_topic.clicked.connect(self._on_new_topic)
@@ -427,16 +427,16 @@ class TrayQuickPanel(QWidget):
         self.btn_copy_answer.setCursor(Qt.PointingHandCursor)
         self.btn_copy_answer.setStyleSheet(f"""
             QPushButton {{
-                background-color: #1C152D;
+                background-color: #161922;
                 color: {COLOR_TEXT_SECONDARY};
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.22);
+                border-radius: 10px;
+                border: 1px solid rgba(94, 234, 212, 0.22);
             }}
             QPushButton:hover {{
-                background-color: #271E3E;
+                background-color: #23263A;
                 color: #FFFFFF;
             }}
         """)
@@ -445,7 +445,7 @@ class TrayQuickPanel(QWidget):
         answer_layout.addLayout(ans_hdr_row)
 
         self.answer_text = QLabel("Hold the button and ask anything. Answers will appear here concisely.")
-        self.answer_text.setStyleSheet("font-size: 13px; color: #F5F5F7; font-weight: 500; line-height: 1.45;")
+        self.answer_text.setStyleSheet("font-size: 13px; color: #ECEEF2; font-weight: 500; line-height: 1.45;")
         self.answer_text.setWordWrap(True)
         self.answer_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         answer_layout.addWidget(self.answer_text)
@@ -460,16 +460,16 @@ class TrayQuickPanel(QWidget):
             QPushButton {{
                 background-color: {COLOR_BG_CARD};
                 color: {COLOR_TEXT_SECONDARY};
-                border: 1px solid rgba(184, 124, 248, 0.20);
-                border-radius: 9999px;
+                border: 1px solid rgba(94, 234, 212, 0.20);
+                border-radius: 10px;
                 padding: 6px 12px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 600;
             }}
             QPushButton:hover {{
-                background-color: #231A36;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.45);
+                border: 1px solid rgba(94, 234, 212, 0.45);
             }}
         """
 
@@ -495,22 +495,7 @@ class TrayQuickPanel(QWidget):
 
         btn_quit = QPushButton("Quit")
         btn_quit.setCursor(Qt.PointingHandCursor)
-        btn_quit.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(232, 96, 172, 0.14);
-                color: #E860AC;
-                border: 1px solid rgba(232, 96, 172, 0.35);
-                border-radius: 9999px;
-                padding: 6px 12px;
-                font-size: 11px;
-                font-weight: 600;
-            }
-            QPushButton:hover {
-                background-color: rgba(232, 96, 172, 0.28);
-                color: #FFFFFF;
-                border: 1px solid #E860AC;
-            }
-        """)
+        btn_quit.setStyleSheet(danger_button_qss(font_px=12, pad="6px 12px", radius=10))
         btn_quit.clicked.connect(self._on_quit)
         bottom_bar.addWidget(btn_quit)
 
@@ -528,13 +513,13 @@ class TrayQuickPanel(QWidget):
         orig_style = self.badge_label.styleSheet()
         self.badge_label.setText("✦ New Topic")
         self.badge_label.setStyleSheet(f"""
-            background-color: rgba(108, 56, 247, 0.25);
+            background-color: rgba(94, 234, 212, 0.15);
             color: {COLOR_AURA_LAVENDER};
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
             padding: 4px 12px;
-            border-radius: 9999px;
-            border: 1px solid rgba(184, 124, 248, 0.50);
+            border-radius: 11px;
+            border: 1px solid rgba(94, 234, 212, 0.50);
         """)
         QTimer.singleShot(1800, lambda: (self.badge_label.setText(orig_text), self.badge_label.setStyleSheet(orig_style)))
 
@@ -544,12 +529,12 @@ class TrayQuickPanel(QWidget):
             key = self.credential_manager.get_api_key()
             masked = self.credential_manager.mask_key(key)
             self.key_status_label.setText(f"✓ Configured ({masked})")
-            self.key_status_label.setStyleSheet("font-size: 10px; color: #34D399; font-weight: 600;")
+            self.key_status_label.setStyleSheet("font-size: 12px; color: #34D399; font-weight: 600;")
             self.key_input.setText("")
             self.key_input.setPlaceholderText(f"Key configured ({masked}) — enter new to replace")
         else:
             self.key_status_label.setText("⚠️ Key Needed")
-            self.key_status_label.setStyleSheet("font-size: 10px; color: #F87171; font-weight: 600;")
+            self.key_status_label.setStyleSheet("font-size: 12px; color: #F87171; font-weight: 600;")
             self.key_input.setPlaceholderText("Paste Gemini API Key (AIzaSy...)")
 
     def _toggle_eye(self):
@@ -565,6 +550,12 @@ class TrayQuickPanel(QWidget):
         """Save API key with 'Remember' encryption option."""
         raw_key = self.key_input.text().strip()
         if not raw_key:
+            return
+
+        from security.credential_manager import CredentialManager
+        if not CredentialManager.looks_like_api_key(raw_key):
+            self.key_status_label.setText("⚠️ That isn't a Gemini API key")
+            self.key_status_label.setStyleSheet("font-size: 12px; color: #F87171; font-weight: 600;")
             return
 
         if self.chk_remember.isChecked():
@@ -583,10 +574,35 @@ class TrayQuickPanel(QWidget):
         # Reconnect Gemini session immediately
         self.controller.session_manager.reconnect()
 
+    def _refresh_privacy_text(self):
+        """Describe what the microphone really does with the current settings."""
+        headline, detail = mic_status()
+        strict = bool(settings_manager.get("privacy.strict_zero_listen_idle", False))
+        self.privacy_icon.setText("🔒" if strict else "🎙️")
+        self.privacy_text.setText(f"<b>{html.escape(headline)}.</b> {html.escape(detail)}")
+
+    def _fitted_height(self) -> int:
+        """Height that fits the wrapped text at the panel's fixed width (Qt doesn't do this for windows)."""
+        lay = self.layout()
+        h = 0
+        if lay is not None and lay.hasHeightForWidth():
+            h = lay.totalHeightForWidth(self.width())
+        h = max(h, self.minimumSizeHint().height(), 430)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            h = min(h, screen.availableGeometry().height() - 24)
+        return h
+
+    def showEvent(self, event):
+        self._refresh_privacy_text()
+        if hasattr(self, "shortcut_hint"):
+            self.shortcut_hint.setText(talk_hint("the button above"))
+        self.resize(self.width(), self._fitted_height())
+        super().showEvent(event)
+
     def refresh_engine_mode(self):
         if hasattr(self, "engine_badge"):
-            is_local = (settings_manager.get("ai.engine_mode", "cloud") == "local")
-            self.engine_badge.setText("💻 Model" if is_local else "☁️ API Key")
+            self.engine_badge.setText(_engine_badge_text())
 
     def update_state(self, state: AssistantState, message: str = ""):
         """Update live status badge and button."""
@@ -594,26 +610,26 @@ class TrayQuickPanel(QWidget):
         self.refresh_engine_mode()
 
         badge_styles = {
-            AssistantState.IDLE: ("Ready", "rgba(108, 56, 247, 0.16)", COLOR_AURA_LAVENDER, "rgba(184, 124, 248, 0.35)"),
-            AssistantState.LISTENING: ("Listening...", "rgba(255, 149, 117, 0.18)", COLOR_AURA_PEACH, "rgba(255, 149, 117, 0.40)"),
-            AssistantState.PROCESSING: ("Thinking...", "rgba(232, 96, 172, 0.18)", COLOR_AURA_MAGENTA, "rgba(232, 96, 172, 0.40)"),
-            AssistantState.SPEAKING: ("Speaking...", "rgba(108, 56, 247, 0.22)", COLOR_AURA_LAVENDER, "rgba(108, 56, 247, 0.50)"),
-            AssistantState.RECONNECTING: ("Connecting...", "rgba(255, 170, 138, 0.18)", COLOR_AURA_PEACH, "rgba(255, 170, 138, 0.40)"),
-            AssistantState.ERROR: ("Error", "rgba(255, 82, 82, 0.18)", "#FF5252", "rgba(255, 82, 82, 0.40)"),
+            AssistantState.IDLE: ("Ready", "rgba(94, 234, 212, 0.08)", COLOR_AURA_LAVENDER, "rgba(94, 234, 212, 0.30)"),
+            AssistantState.LISTENING: ("Listening...", "rgba(153, 246, 228, 0.12)", "#99F6E4", "rgba(153, 246, 228, 0.40)"),
+            AssistantState.PROCESSING: ("Thinking...", "rgba(167, 139, 250, 0.18)", COLOR_AURA_MAGENTA, "rgba(167, 139, 250, 0.40)"),
+            AssistantState.SPEAKING: ("Speaking...", "rgba(45, 212, 191, 0.12)", COLOR_AURA_LAVENDER, "rgba(45, 212, 191, 0.45)"),
+            AssistantState.RECONNECTING: ("Connecting...", "rgba(251, 191, 119, 0.18)", COLOR_AURA_PEACH, "rgba(251, 191, 119, 0.40)"),
+            AssistantState.ERROR: ("Error", "rgba(248, 113, 113, 0.18)", "#F87171", "rgba(248, 113, 113, 0.40)"),
         }
 
         text, bg, fg, border = badge_styles.get(
             state,
-            (state.value, COLOR_BG_CARD, COLOR_TEXT_SECONDARY, "#2B2142")
+            (state.value, COLOR_BG_CARD, COLOR_TEXT_SECONDARY, "#2A2F3F")
         )
         self.badge_label.setText(text)
         self.badge_label.setStyleSheet(f"""
             background-color: {bg};
             color: {fg};
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             padding: 4px 12px;
-            border-radius: 9999px;
+            border-radius: 11px;
             border: 1px solid {border};
         """)
 
@@ -630,13 +646,13 @@ class TrayQuickPanel(QWidget):
             self.btn_copy_answer.setText("✓ Copied!")
             self.btn_copy_answer.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: rgba(108, 56, 247, 0.22);
+                    background-color: rgba(94, 234, 212, 0.13);
                     color: {COLOR_AURA_LAVENDER};
-                    font-size: 10px;
+                    font-size: 12px;
                     font-weight: 600;
                     padding: 3px 10px;
-                    border-radius: 9999px;
-                    border: 1px solid rgba(184, 124, 248, 0.45);
+                    border-radius: 10px;
+                    border: 1px solid rgba(94, 234, 212, 0.45);
                 }}
             """)
             QTimer.singleShot(1500, self._reset_copy_btn)
@@ -645,16 +661,16 @@ class TrayQuickPanel(QWidget):
         self.btn_copy_answer.setText("Copy")
         self.btn_copy_answer.setStyleSheet(f"""
             QPushButton {{
-                background-color: #1C152D;
+                background-color: #161922;
                 color: {COLOR_TEXT_SECONDARY};
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.22);
+                border-radius: 10px;
+                border: 1px solid rgba(94, 234, 212, 0.22);
             }}
             QPushButton:hover {{
-                background-color: #271E3E;
+                background-color: #23263A;
                 color: #FFFFFF;
             }}
         """)
@@ -673,7 +689,8 @@ class TrayQuickPanel(QWidget):
         """
         screen = QGuiApplication.primaryScreen().availableGeometry()
         panel_width = self.width()
-        panel_height = self.sizeHint().height() or 430
+        panel_height = self._fitted_height()
+        self.resize(panel_width, panel_height)
 
         # Place 12px from right edge, 12px above taskbar
         pos_x = screen.right() - panel_width - 12

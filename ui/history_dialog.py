@@ -33,7 +33,7 @@ logger = logging.getLogger("AURA.HistoryDialog")
 
 def highlight_keywords(text: str, query: str) -> str:
     """
-    Highlight matched search query words with a glowing cyan background (#2997FF).
+    Highlight matched search query words with a soft teal background.
     Safely escapes raw HTML and applies a radiant rounded capsule style.
     """
     if not text:
@@ -50,9 +50,9 @@ def highlight_keywords(text: str, query: str) -> str:
 
     pattern = re.compile(f"({'|'.join(escaped_words)})", re.IGNORECASE)
     highlight_span = (
-        r'<span style="background-color: rgba(108, 56, 247, 0.35); '
-        r'color: #B87CF8; font-weight: 700; border-radius: 4px; padding: 1px 5px; '
-        r'border: 1px solid rgba(184, 124, 248, 0.65);">\1</span>'
+        r'<span style="background-color: rgba(94, 234, 212, 0.18); '
+        r'color: #99F6E4; font-weight: 700; border-radius: 4px; padding: 1px 5px; '
+        r'border: 1px solid rgba(94, 234, 212, 0.45);">\1</span>'
     )
     return pattern.sub(highlight_span, escaped_text)
 
@@ -81,12 +81,15 @@ class EditableTopicTitle(QWidget):
                 font-size: 14px;
                 font-weight: 700;
                 color: #FFFFFF;
-                font-family: -apple-system, 'SF Pro Display', 'Segoe UI Variable Display', sans-serif;
+                font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
             }
         """)
         self.label.setToolTip("Double-click to rename topic directly")
         self.label.setCursor(Qt.IBeamCursor)
         self.label.mouseDoubleClickEvent = self._on_double_click
+        # Long titles wrap onto a second line instead of pushing the card wider than the window
+        self.label.setWordWrap(True)
+        self.label.setMinimumWidth(60)
         layout.addWidget(self.label, 1)
 
         # Subtle edit pencil button for discoverability
@@ -97,14 +100,14 @@ class EditableTopicTitle(QWidget):
         self.btn_edit_hint.setStyleSheet("""
             QPushButton {
                 background-color: transparent;
-                color: #636366;
-                font-size: 11px;
+                color: #A3A9B4;
+                font-size: 12px;
                 border: none;
                 border-radius: 10px;
             }
             QPushButton:hover {
-                background-color: #242426;
-                color: #2997FF;
+                background-color: #12141C;
+                color: #5EEAD4;
             }
         """)
         self.btn_edit_hint.clicked.connect(self._start_edit)
@@ -114,14 +117,14 @@ class EditableTopicTitle(QWidget):
         self.editor = QLineEdit()
         self.editor.setStyleSheet("""
             QLineEdit {
-                background-color: #0E0E11;
+                background-color: #0A0B10;
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: 700;
                 padding: 4px 10px;
-                border: 1px solid #2997FF;
+                border: 1px solid #5EEAD4;
                 border-radius: 8px;
-                selection-background-color: #0071E3;
+                selection-background-color: #0F766E;
             }
         """)
         self.editor.returnPressed.connect(self._commit_edit)
@@ -201,8 +204,8 @@ class HistoryEntryCard(QFrame):
 
         self.setStyleSheet("""
             HistoryEntryCard {
-                background-color: #18181A;
-                border: 1px solid #262628;
+                background-color: #0E1016;
+                border: 1px solid #161922;
                 border-radius: 14px;
             }
         """)
@@ -216,7 +219,7 @@ class HistoryEntryCard(QFrame):
         hdr_row.setSpacing(8)
 
         time_lbl = QLabel(f"{self.time_str}")
-        time_lbl.setStyleSheet("font-size: 11px; font-weight: 500; color: #86868B; font-family: -apple-system, sans-serif;")
+        time_lbl.setStyleSheet("font-size: 12px; font-weight: 500; color: #8F96A3; font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;")
         hdr_row.addWidget(time_lbl)
 
         hdr_row.addStretch()
@@ -226,18 +229,18 @@ class HistoryEntryCard(QFrame):
         self.btn_copy.setCursor(Qt.PointingHandCursor)
         self.btn_copy.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #A1A1A6;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 10px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
-                border: 1px solid #3A3A3C;
+                border: 1px solid #2A2F3F;
             }
         """)
         self.btn_copy.clicked.connect(self._copy_to_clipboard)
@@ -251,15 +254,15 @@ class HistoryEntryCard(QFrame):
         self.btn_del.setStyleSheet("""
             QPushButton {
                 background-color: transparent;
-                color: #636366;
-                font-size: 10px;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: bold;
                 border: none;
                 border-radius: 10px;
             }
             QPushButton:hover {
                 background-color: #2C1517;
-                color: #FF453A;
+                color: #F87171;
             }
         """)
         self.btn_del.clicked.connect(self._on_delete_clicked)
@@ -269,7 +272,7 @@ class HistoryEntryCard(QFrame):
 
         # 2. Question section
         q_header = QLabel("YOU ASKED")
-        q_header.setStyleSheet("font-size: 9px; font-weight: 700; color: #86868B; letter-spacing: 1.2px;")
+        q_header.setStyleSheet("font-size: 12px; font-weight: 700; color: #8F96A3; letter-spacing: 1.2px;")
         layout.addWidget(q_header)
 
         self.q_val = QLabel()
@@ -281,18 +284,18 @@ class HistoryEntryCard(QFrame):
         # Hairline separator
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("background-color: #242426; max-height: 1px; margin-top: 2px; margin-bottom: 2px;")
+        sep.setStyleSheet("background-color: #12141C; max-height: 1px; margin-top: 2px; margin-bottom: 2px;")
         layout.addWidget(sep)
 
         # 3. Answer section
         a_header = QLabel("AURA")
-        a_header.setStyleSheet(f"font-size: 9px; font-weight: 700; color: {COLOR_AURA_LAVENDER}; letter-spacing: 1.2px;")
+        a_header.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {COLOR_AURA_LAVENDER}; letter-spacing: 1.2px;")
         layout.addWidget(a_header)
 
         self.a_val = QLabel()
         self.a_val.setWordWrap(True)
         self.a_val.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.a_val.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {COLOR_AURA_LAVENDER}; line-height: 1.4;")
+        self.a_val.setStyleSheet("font-size: 13px; font-weight: 400; color: #C7CBDA; line-height: 1.4;")
         layout.addWidget(self.a_val)
 
         self._render_texts()
@@ -317,13 +320,13 @@ class HistoryEntryCard(QFrame):
         self.btn_copy.setText("✓ Copied!")
         self.btn_copy.setStyleSheet("""
             QPushButton {
-                background-color: rgba(48, 209, 88, 0.15);
-                color: #30D158;
-                font-size: 11px;
+                background-color: rgba(74, 222, 128, 0.15);
+                color: #4ADE80;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid rgba(48, 209, 88, 0.4);
+                border-radius: 10px;
+                border: 1px solid rgba(74, 222, 128, 0.4);
             }
         """)
         QTimer.singleShot(1500, self._reset_copy_btn)
@@ -332,18 +335,18 @@ class HistoryEntryCard(QFrame):
         self.btn_copy.setText("Copy")
         self.btn_copy.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #A1A1A6;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 3px 10px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 10px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
-                border: 1px solid #3A3A3C;
+                border: 1px solid #2A2F3F;
             }
         """)
 
@@ -371,7 +374,7 @@ class ConversationTopicCard(QFrame):
         self.setStyleSheet(f"""
             ConversationTopicCard {{
                 background-color: {COLOR_BG_CARD_RGBA};
-                border: 1px solid rgba(184, 124, 248, 0.18);
+                border: 1px solid rgba(94, 234, 212, 0.18);
                 border-radius: 18px;
             }}
         """)
@@ -387,13 +390,13 @@ class ConversationTopicCard(QFrame):
         # Glowing lavender topic tag
         pill_tag = QLabel("✦ TOPIC")
         pill_tag.setStyleSheet(f"""
-            background-color: rgba(108, 56, 247, 0.18);
+            background-color: rgba(94, 234, 212, 0.11);
             color: {COLOR_AURA_LAVENDER};
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 700;
             padding: 3px 8px;
-            border-radius: 9999px;
-            border: 1px solid rgba(184, 124, 248, 0.35);
+            border-radius: 10px;
+            border: 1px solid rgba(94, 234, 212, 0.35);
             letter-spacing: 0.5px;
         """)
         header_row.addWidget(pill_tag)
@@ -405,26 +408,25 @@ class ConversationTopicCard(QFrame):
 
         # Topic Metadata: turn count & time
         self.meta_lbl = QLabel(f"{self.turns_count} turn{'s' if self.turns_count != 1 else ''} • {self.started_at}")
-        self.meta_lbl.setStyleSheet("font-size: 11px; font-weight: 500; color: #86868B;")
-        header_row.addWidget(self.meta_lbl)
+        self.meta_lbl.setStyleSheet("font-size: 12px; font-weight: 500; color: #8F96A3;")
 
         # Copy Entire Conversation Pill
         self.btn_copy_topic = QPushButton("Copy Topic")
         self.btn_copy_topic.setCursor(Qt.PointingHandCursor)
         self.btn_copy_topic.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #A1A1A6;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 4px 12px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 11px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
-                border: 1px solid #3A3A3C;
+                border: 1px solid #2A2F3F;
             }
         """)
         self.btn_copy_topic.clicked.connect(self._copy_topic_to_clipboard)
@@ -436,16 +438,16 @@ class ConversationTopicCard(QFrame):
         self.btn_export_topic.setCursor(Qt.PointingHandCursor)
         self.btn_export_topic.setStyleSheet(f"""
             QPushButton {{
-                background-color: #161122;
+                background-color: #12141C;
                 color: {COLOR_AURA_LAVENDER};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 4px 12px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.35);
+                border-radius: 11px;
+                border: 1px solid rgba(94, 234, 212, 0.35);
             }}
             QPushButton:hover {{
-                background-color: rgba(108, 56, 247, 0.25);
+                background-color: rgba(94, 234, 212, 0.15);
                 color: #FFFFFF;
                 border: 1px solid {COLOR_AURA_VIOLET};
             }}
@@ -461,26 +463,27 @@ class ConversationTopicCard(QFrame):
         self.btn_del_topic.setStyleSheet("""
             QPushButton {
                 background-color: transparent;
-                color: #636366;
-                font-size: 11px;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: bold;
                 border: none;
                 border-radius: 11px;
             }
             QPushButton:hover {
                 background-color: #2C1517;
-                color: #FF453A;
+                color: #F87171;
             }
         """)
         self.btn_del_topic.clicked.connect(lambda: self.conversation_deleted.emit(self.conv_id))
         header_row.addWidget(self.btn_del_topic)
 
         layout.addLayout(header_row)
+        layout.addWidget(self.meta_lbl)  # its own line, so long titles keep their room
 
         # Header Hairline Separator
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("background-color: #242426; max-height: 1px; margin-top: 2px; margin-bottom: 2px;")
+        sep.setStyleSheet("background-color: #12141C; max-height: 1px; margin-top: 2px; margin-bottom: 2px;")
         layout.addWidget(sep)
 
         # 2. Turns List inside this Conversation Topic
@@ -526,13 +529,13 @@ class ConversationTopicCard(QFrame):
         self.btn_copy_topic.setText("✓ Copied (MD)!")
         self.btn_copy_topic.setStyleSheet("""
             QPushButton {
-                background-color: rgba(48, 209, 88, 0.15);
-                color: #30D158;
-                font-size: 11px;
+                background-color: rgba(74, 222, 128, 0.15);
+                color: #4ADE80;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 4px 12px;
-                border-radius: 9999px;
-                border: 1px solid rgba(48, 209, 88, 0.4);
+                border-radius: 11px;
+                border: 1px solid rgba(74, 222, 128, 0.4);
             }
         """)
         QTimer.singleShot(1500, self._reset_copy_btn)
@@ -541,18 +544,18 @@ class ConversationTopicCard(QFrame):
         self.btn_copy_topic.setText("Copy Topic")
         self.btn_copy_topic.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #A1A1A6;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #A3A9B4;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 4px 12px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 11px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
-                border: 1px solid #3A3A3C;
+                border: 1px solid #2A2F3F;
             }
         """)
 
@@ -604,6 +607,8 @@ class HistoryDialog(QDialog):
     inline double-click topic renaming, and multi-format export.
     """
 
+    UNDO_SECONDS = 6
+
     def __init__(self, hm: Optional[HistoryManager] = None, parent=None):
         super().__init__(parent)
         self.hm = hm or history_manager
@@ -626,17 +631,17 @@ class HistoryDialog(QDialog):
                 color: {COLOR_TEXT_PRIMARY};
             }}
             QLineEdit {{
-                background-color: #130F1F;
+                background-color: #0E1016;
                 color: {COLOR_TEXT_PRIMARY};
-                border: 1px solid rgba(184, 124, 248, 0.22);
-                border-radius: 9999px;
+                border: 1px solid rgba(94, 234, 212, 0.22);
+                border-radius: 10px;
                 padding: 10px 18px;
                 font-size: 13px;
                 selection-background-color: {COLOR_AURA_VIOLET};
             }}
             QLineEdit:focus {{
                 border: 1px solid {COLOR_AURA_LAVENDER};
-                background-color: #181326;
+                background-color: #12141C;
             }}
             QScrollArea {{
                 border: none;
@@ -648,12 +653,12 @@ class HistoryDialog(QDialog):
                 margin: 4px 0px;
             }}
             QScrollBar::handle:vertical {{
-                background-color: #261D38;
+                background-color: #23263A;
                 border-radius: 3px;
                 min-height: 24px;
             }}
             QScrollBar::handle:vertical:hover {{
-                background-color: #382B52;
+                background-color: #363C4E;
             }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
                 height: 0px;
@@ -678,7 +683,7 @@ class HistoryDialog(QDialog):
         title_lbl = QLabel("AURA History")
         title_lbl.setStyleSheet("font-size: 20px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.5px;")
         subtitle_lbl = QLabel("Conversations and topics")
-        subtitle_lbl.setStyleSheet("font-size: 11px; color: #86868B;")
+        subtitle_lbl.setStyleSheet("font-size: 12px; color: #8F96A3;")
         title_box.addWidget(title_lbl)
         title_box.addWidget(subtitle_lbl)
         top_bar.addLayout(title_box)
@@ -688,13 +693,13 @@ class HistoryDialog(QDialog):
         # Total count badge (Luminous Lavender pill)
         self.badge_count = QLabel("0 turns")
         self.badge_count.setStyleSheet(f"""
-            background-color: rgba(108, 56, 247, 0.16);
+            background-color: rgba(94, 234, 212, 0.10);
             color: {COLOR_AURA_LAVENDER};
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             padding: 5px 12px;
-            border-radius: 9999px;
-            border: 1px solid rgba(184, 124, 248, 0.35);
+            border-radius: 12px;
+            border: 1px solid rgba(94, 234, 212, 0.35);
         """)
         top_bar.addWidget(self.badge_count)
 
@@ -704,16 +709,16 @@ class HistoryDialog(QDialog):
         btn_export.setCursor(Qt.PointingHandCursor)
         btn_export.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #F5F5F7;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #ECEEF2;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 6px 14px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 13px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
             }
         """)
@@ -725,17 +730,17 @@ class HistoryDialog(QDialog):
         btn_clear.setCursor(Qt.PointingHandCursor)
         btn_clear.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #FF453A;
-                font-size: 11px;
+                background-color: #11131A;
+                color: #F87171;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 6px 14px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 13px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: rgba(255, 69, 58, 0.15);
-                border: 1px solid rgba(255, 69, 58, 0.4);
+                background-color: rgba(248, 113, 113, 0.15);
+                border: 1px solid rgba(248, 113, 113, 0.4);
             }
         """)
         btn_clear.clicked.connect(self._clear_all_history)
@@ -745,12 +750,43 @@ class HistoryDialog(QDialog):
 
         self.export_status_lbl = QLabel("")
         self.export_status_lbl.setStyleSheet(
-            "background-color: rgba(108, 56, 247, 0.16); color: #D8B4FE; "
-            "font-size: 11px; font-weight: 600; padding: 5px 12px; "
-            "border-radius: 8px; border: 1px solid rgba(184, 124, 248, 0.32);"
+            "background-color: rgba(94, 234, 212, 0.10); color: #99F6E4; "
+            "font-size: 12px; font-weight: 600; padding: 5px 12px; "
+            "border-radius: 8px; border: 1px solid rgba(94, 234, 212, 0.32);"
         )
         self.export_status_lbl.hide()
         main_layout.addWidget(self.export_status_lbl)
+
+        # "Question deleted · Undo" strip: deletes happen at once and can be taken back for a few seconds
+        self.undo_bar = QFrame()
+        self.undo_bar.setObjectName("UndoBar")
+        self.undo_bar.setStyleSheet(
+            "QFrame#UndoBar { background-color: rgba(22, 25, 34, 0.96); border-radius: 10px; "
+            "border: 1px solid rgba(143, 150, 163, 0.30); }"
+        )
+        ub = QHBoxLayout(self.undo_bar)
+        ub.setContentsMargins(14, 6, 8, 6)
+        ub.setSpacing(10)
+        self.undo_lbl = QLabel("Question deleted")
+        self.undo_lbl.setStyleSheet("color: #ECEEF2; font-size: 13px; font-weight: 600; background: transparent; border: none;")
+        ub.addWidget(self.undo_lbl, 1)
+        self.btn_undo = QPushButton("Undo")
+        self.btn_undo.setCursor(Qt.PointingHandCursor)
+        self.btn_undo.setAccessibleName("Undo delete")
+        self.btn_undo.setStyleSheet(
+            "QPushButton { background-color: rgba(94, 234, 212, 0.16); color: #5EEAD4; font-size: 13px; "
+            "font-weight: 700; padding: 4px 14px; border-radius: 8px; border: 1px solid rgba(94, 234, 212, 0.45); }"
+            "QPushButton:hover { background-color: rgba(94, 234, 212, 0.30); color: #FFFFFF; }"
+        )
+        self.btn_undo.clicked.connect(self._undo_delete)
+        ub.addWidget(self.btn_undo)
+        self.undo_bar.hide()
+        main_layout.addWidget(self.undo_bar)
+        self._undo_removed = []
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.setInterval(self.UNDO_SECONDS * 1000)
+        self._undo_timer.timeout.connect(self._expire_undo)
 
         # 2. Search Bar Row (Apple pill search with clear button)
         search_row = QHBoxLayout()
@@ -766,7 +802,7 @@ class HistoryDialog(QDialog):
         chips_row.setSpacing(8)
 
         lbl_filter = QLabel("FILTER:")
-        lbl_filter.setStyleSheet("font-size: 10px; font-weight: 700; color: #636366; letter-spacing: 1.2px;")
+        lbl_filter.setStyleSheet("font-size: 12px; font-weight: 700; color: #A3A9B4; letter-spacing: 1.2px;")
         chips_row.addWidget(lbl_filter)
 
         self.chip_all = QPushButton("All")
@@ -793,6 +829,7 @@ class HistoryDialog(QDialog):
         # 4. Scroll Area for Conversation Cards
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll_content = QWidget()
         self.scroll_content.setStyleSheet("background-color: transparent;")
         self.cards_layout = QVBoxLayout(self.scroll_content)
@@ -805,10 +842,11 @@ class HistoryDialog(QDialog):
 
         # 5. Empty State Widget (Apple Inset Card)
         self.empty_widget = QFrame()
+        self.empty_widget.setObjectName("HistoryEmpty")
         self.empty_widget.setStyleSheet("""
-            QFrame {
-                background-color: #141416;
-                border: 1px dashed #242426;
+            QFrame#HistoryEmpty {
+                background-color: #0C0D13;
+                border: 1px dashed #12141C;
                 border-radius: 16px;
                 padding: 36px;
             }
@@ -819,19 +857,19 @@ class HistoryDialog(QDialog):
 
         empty_icon = QLabel("✦")
         empty_icon.setAlignment(Qt.AlignCenter)
-        empty_icon.setStyleSheet("font-size: 32px; color: #2997FF;")
+        empty_icon.setStyleSheet("font-size: 32px; color: #5EEAD4;")
         empty_layout.addWidget(empty_icon)
 
         self.empty_title = QLabel("No Conversation History")
         self.empty_title.setAlignment(Qt.AlignCenter)
-        self.empty_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #F5F5F7;")
+        self.empty_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #ECEEF2;")
         empty_layout.addWidget(self.empty_title)
 
         self.empty_desc = QLabel(
             "Questions you ask by holding your shortcut key\nwill automatically appear grouped by topic here."
         )
         self.empty_desc.setAlignment(Qt.AlignCenter)
-        self.empty_desc.setStyleSheet("font-size: 12px; color: #86868B; line-height: 1.4;")
+        self.empty_desc.setStyleSheet("font-size: 12px; color: #8F96A3; line-height: 1.4;")
         empty_layout.addWidget(self.empty_desc)
 
         main_layout.addWidget(self.empty_widget)
@@ -845,16 +883,16 @@ class HistoryDialog(QDialog):
         btn_close.setCursor(Qt.PointingHandCursor)
         btn_close.setStyleSheet("""
             QPushButton {
-                background-color: #1C1C1E;
-                color: #F5F5F7;
+                background-color: #11131A;
+                color: #ECEEF2;
                 font-size: 12px;
                 font-weight: 600;
                 padding: 8px 24px;
-                border-radius: 9999px;
-                border: 1px solid #2C2C2E;
+                border-radius: 15px;
+                border: 1px solid #1C1F2B;
             }
             QPushButton:hover {
-                background-color: #2C2C2E;
+                background-color: #1C1F2B;
                 color: #FFFFFF;
             }
         """)
@@ -871,29 +909,29 @@ class HistoryDialog(QDialog):
     def _update_chip_styles(self):
         style_active = f"""
             QPushButton {{
-                background-color: rgba(108, 56, 247, 0.25);
+                background-color: rgba(94, 234, 212, 0.15);
                 color: {COLOR_AURA_LAVENDER};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 700;
                 padding: 4px 14px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.55);
+                border-radius: 11px;
+                border: 1px solid rgba(94, 234, 212, 0.55);
             }}
         """
         style_inactive = f"""
             QPushButton {{
-                background-color: #161122;
+                background-color: #12141C;
                 color: {COLOR_TEXT_SECONDARY};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 600;
                 padding: 4px 14px;
-                border-radius: 9999px;
-                border: 1px solid rgba(184, 124, 248, 0.18);
+                border-radius: 11px;
+                border: 1px solid rgba(94, 234, 212, 0.18);
             }}
             QPushButton:hover {{
-                background-color: #241C38;
+                background-color: #1C1F2B;
                 color: {COLOR_TEXT_PRIMARY};
-                border: 1px solid rgba(184, 124, 248, 0.40);
+                border: 1px solid rgba(94, 234, 212, 0.40);
             }}
         """
         for k, btn in self.date_chips:
@@ -924,10 +962,12 @@ class HistoryDialog(QDialog):
         if self.active_date_filter != "all":
             filter_label = f" [{self.active_date_filter.replace('_', ' ').title()}]"
 
+        turns_text = f"{total_turns} turn" + ("" if total_turns == 1 else "s")
         if search_text:
-            self.badge_count.setText(f"{len(conversations)} matching{filter_label} ({total_turns} turns)")
+            self.badge_count.setText(f"{len(conversations)} matching{filter_label} ({turns_text})")
         else:
-            self.badge_count.setText(f"{len(conversations)} topics{filter_label} • {total_turns} turns")
+            topics_text = f"{len(conversations)} topic" + ("" if len(conversations) == 1 else "s")
+            self.badge_count.setText(f"{topics_text}{filter_label} • {turns_text}")
 
         if not conversations:
             self.scroll_area.hide()
@@ -965,12 +1005,35 @@ class HistoryDialog(QDialog):
         # Note: listeners handle any required refreshes smoothly
 
     def _on_entry_deleted(self, entry_id: str):
-        self.hm.delete_entry(entry_id)
+        removed = self.hm.remove_entries(entry_id=entry_id)
         self.refresh_entries()
+        if removed:
+            self._offer_undo(removed, "Question deleted")
 
     def _on_conversation_deleted(self, conv_id: str):
-        self.hm.delete_conversation(conv_id)
+        removed = self.hm.remove_entries(conversation_id=conv_id)
         self.refresh_entries()
+        if removed:
+            n = len(removed)
+            self._offer_undo(removed, f"Topic deleted ({n} question{'s' if n != 1 else ''})")
+
+    def _offer_undo(self, removed, text: str):
+        """Show the Undo strip for a few seconds; a newer delete replaces the older offer."""
+        self._undo_removed = list(removed)
+        self.undo_lbl.setText(text)
+        self.undo_bar.show()
+        self._undo_timer.start()
+
+    def _undo_delete(self):
+        removed, self._undo_removed = self._undo_removed, []
+        self._undo_timer.stop()
+        self.undo_bar.hide()
+        if removed and self.hm.restore_entries(removed):
+            self.refresh_entries()
+
+    def _expire_undo(self):
+        self._undo_removed = []
+        self.undo_bar.hide()
 
     def _on_history_updated(self):
         self.refresh_entries()

@@ -187,6 +187,13 @@ class SystemActionDispatcher:
 
     @classmethod
     def open_folder(cls, folder_name: str) -> Tuple[bool, str]:
+        ok, msg = cls._open_folder_impl(folder_name)
+        if ok:
+            cls._log_habit("open_folder", {"folder_name": (folder_name or "").strip().lower()})
+        return ok, msg
+
+    @classmethod
+    def _open_folder_impl(cls, folder_name: str) -> Tuple[bool, str]:
         """Open a standard user directory in Windows Explorer."""
         home = Path.home()
         folder_map = {
@@ -220,6 +227,38 @@ class SystemActionDispatcher:
             except Exception as e2:
                 return False, f"Could not open {display_name} folder: {e2}"
 
+    @staticmethod
+    def _user_file_roots() -> List[Path]:
+        """Folders the file tools may read or open: Downloads, Documents and Desktop
+        (including OneDrive-redirected Documents/Desktop)."""
+        home = Path.home()
+        roots = [home / "Downloads", home / "Documents", home / "Desktop"]
+        for env in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+            od = os.environ.get(env)
+            if od:
+                roots += [Path(od) / "Documents", Path(od) / "Desktop"]
+        unique: List[Path] = []
+        for r in roots:
+            if r not in unique:
+                unique.append(r)
+        return unique
+
+    @classmethod
+    def _is_in_user_folders(cls, path: Path) -> bool:
+        try:
+            real = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return False
+        for root in cls._user_file_roots():
+            try:
+                real.relative_to(root.resolve())
+                return True
+            except (ValueError, OSError):
+                continue
+        return False
+
+    _PATH_LIKE = re.compile(r"^(?:[a-zA-Z]:[\\/]|[\\/~])|[\\/]")
+
     @classmethod
     def _find_matching_file(
         cls,
@@ -228,10 +267,15 @@ class SystemActionDispatcher:
     ) -> Tuple[Optional[Path], str]:
         """Locate the highest-scoring file across Downloads, Documents, and Desktop."""
         raw_input = (query or "").strip()
-        if raw_input:
-            direct = Path(raw_input.strip('"\''))
+        unquoted = raw_input.strip('"\'')
+        # A path (from Gemini or the user) is used only if it is inside the user folders, so a
+        # request can't read or open system files such as C:\Windows\System32\drivers\etc\hosts.
+        if unquoted and cls._PATH_LIKE.search(unquoted):
+            direct = Path(os.path.expanduser(unquoted))
             if direct.is_file():
-                return direct, ""
+                if cls._is_in_user_folders(direct):
+                    return direct, ""
+                return None, "For your privacy I only open files in your Downloads, Documents and Desktop folders."
 
         raw = raw_input.lower()
         if not extension:
@@ -270,11 +314,7 @@ class SystemActionDispatcher:
         if not tokens and "result" in raw:
             tokens = ["result"]
 
-        search_dirs = [
-            Path.home() / "Downloads",
-            Path.home() / "Documents",
-            Path.home() / "Desktop",
-        ]
+        search_dirs = cls._user_file_roots()
 
         scored_matches: List[Tuple[int, float, Path]] = []
         for sdir in search_dirs:
@@ -418,6 +458,13 @@ class SystemActionDispatcher:
 
     @classmethod
     def open_application(cls, app_name: str) -> Tuple[bool, str]:
+        ok, msg = cls._open_application_impl(app_name)
+        if ok:
+            cls._log_habit("open_application", {"app_name": (app_name or "").strip().lower()})
+        return ok, msg
+
+    @classmethod
+    def _open_application_impl(cls, app_name: str) -> Tuple[bool, str]:
         """Launch common Windows desktop applications."""
         name = (app_name or "").strip().lower()
 
@@ -506,6 +553,13 @@ class SystemActionDispatcher:
 
     @classmethod
     def open_url_or_search(cls, query: str, site: Optional[str] = None) -> Tuple[bool, str]:
+        ok, msg = cls._open_url_or_search_impl(query, site)
+        if ok and not site:
+            cls._log_habit("open_url_or_search", {"query": (query or "").strip().lower()})
+        return ok, msg
+
+    @classmethod
+    def _open_url_or_search_impl(cls, query: str, site: Optional[str] = None) -> Tuple[bool, str]:
         """Navigate to websites or execute targeted web queries."""
         clean_text = (query or "").strip()
         lower_text = clean_text.lower()
@@ -648,43 +702,128 @@ class SystemActionDispatcher:
         u.keybd_event(vk_key, 0, KEYEVENTF_KEYUP, 0)
         u.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
 
+    # Clipboard writes AURA makes itself (copying a selection, pasting an answer) are not
+    # something the user copied, so clipboard history skips changes until this moment.
+    _own_clipboard_until: float = 0.0
+
     @classmethod
-    def capture_selected_text(cls, max_chars: int = 1800) -> str:
-        """
-        Capture currently highlighted text from the underlying non-AURA window (Ctrl+C),
-        falling back gracefully to current clipboard content if nothing new is copied.
+    def _mark_own_clipboard(cls, seconds: float = 1.2) -> None:
+        import time as _time
+        cls._own_clipboard_until = _time.monotonic() + seconds
+
+    @classmethod
+    def is_own_clipboard_change(cls) -> bool:
+        import time as _time
+        return _time.monotonic() < cls._own_clipboard_until
+
+    @staticmethod
+    def clipboard_sequence() -> int:
+        """Windows bumps this number on every clipboard change (0 if it can't be read)."""
+        try:
+            return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+        except Exception:
+            return 0
+
+    @staticmethod
+    def get_clipboard_files() -> List[str]:
+        """Files and folders on the clipboard (copied in File Explorer), as full paths."""
+        try:
+            import win32clipboard
+            import win32con
+            win32clipboard.OpenClipboard()
+            try:
+                if win32clipboard.IsClipboardFormatAvailable(win32con.CF_HDROP):
+                    return [str(p) for p in win32clipboard.GetClipboardData(win32con.CF_HDROP)]
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            pass
+        return []
+
+    @classmethod
+    def capture_selection(cls, max_chars: int = 1800) -> Dict[str, Any]:
+        """Copy what is selected in the window behind AURA (Ctrl+C) and give the clipboard back.
+
+        Returns {"text", "files", "hwnd", "window"}. Nothing selected gives empty text and files:
+        the old clipboard is never passed off as the selection. Selected files or folders (in
+        File Explorer) come back as their paths, not as text.
         """
         import time as _time
-        prev_clip = cls.get_clipboard_text_raw(max_chars=max_chars)
+        result: Dict[str, Any] = {"text": "", "files": [], "hwnd": None, "window": ""}
+        before = cls.clipboard_sequence()
+        saved = cls.get_clipboard_text_raw(max_chars=1_000_000)
+        saved_files = cls.get_clipboard_files() if not saved else []
         try:
-            target_hwnd, _, _ = cls._find_target_window(focus="active")
+            target_hwnd, title, _ = cls._find_target_window(focus="active")
+            result["hwnd"], result["window"] = target_hwnd, title or ""
             if target_hwnd:
                 try:
                     ctypes.windll.user32.SetForegroundWindow(target_hwnd)
                     _time.sleep(0.06)
                 except Exception:
                     pass
+            cls._mark_own_clipboard()
             cls._send_ctrl_combo(0x43)  # 'C'
-            _time.sleep(0.10)
-            copied = cls.get_clipboard_text_raw(max_chars=max_chars)
-            if copied:
+            changed = False
+            for _ in range(8):  # give slow apps up to ~0.4 s to fill the clipboard
+                _time.sleep(0.05)
+                if before == 0 or cls.clipboard_sequence() != before:
+                    changed = True
+                    break
+            if not changed:
+                return result  # Ctrl+C copied nothing: there is no selection
+            files = cls.get_clipboard_files()
+            text = cls.get_clipboard_text_raw(max_chars=max_chars)
+            if files:
+                result["files"] = files
+            elif text:
+                result["text"] = text
+            if result["text"] or result["files"]:
                 cls._notify_action("Captured Selection")
-                return copied
         except Exception as e:
-            logger.debug("capture_selected_text fallback note: %s", e)
-        return prev_clip
+            logger.debug("capture_selection note: %s", e)
+        finally:
+            # Put back what the user had copied (text only: other formats can't be rebuilt)
+            if before and cls.clipboard_sequence() != before and saved and not saved_files:
+                cls._mark_own_clipboard()
+                cls.set_clipboard_text_raw(saved)
+        return result
+
+    @staticmethod
+    def describe_selection(sel: Dict[str, Any]) -> str:
+        """The selection as text for the AI: the text itself, or which files are selected."""
+        if sel.get("text"):
+            return sel["text"]
+        files = sel.get("files") or []
+        if files:
+            names = []
+            for f in files[:12]:
+                p = Path(f)
+                kind = "folder" if p.is_dir() else "file"
+                names.append(f"{kind} \"{p.name}\" in {p.parent}")
+            more = f" and {len(files) - 12} more" if len(files) > 12 else ""
+            return "[Selected in File Explorer: " + "; ".join(names) + more + "]"
+        return ""
 
     @classmethod
-    def replace_selection_with_text(cls, text: str) -> bool:
-        """Copy text to clipboard and paste it back into the active underlying window (Ctrl+V)."""
+    def capture_selected_text(cls, max_chars: int = 1800) -> str:
+        """What is selected in the window behind AURA, as text ("" when nothing is selected)."""
+        return cls.describe_selection(cls.capture_selection(max_chars=max_chars))
+
+    @classmethod
+    def replace_selection_with_text(cls, text: str, hwnd: Optional[int] = None) -> bool:
+        """Paste text over the selection in the window behind AURA (or `hwnd`) with Ctrl+V."""
         import time as _time
-        clean = (text or "").strip()
+        clean = text if (text or "").strip() else ""
         if not clean:
             return False
+        cls._mark_own_clipboard()
         if not cls.set_clipboard_text_raw(clean):
             return False
         try:
-            target_hwnd, _, _ = cls._find_target_window(focus="active")
+            target_hwnd = hwnd
+            if not target_hwnd:
+                target_hwnd, _, _ = cls._find_target_window(focus="active")
             if target_hwnd:
                 try:
                     ctypes.windll.user32.SetForegroundWindow(target_hwnd)
@@ -711,7 +850,39 @@ class SystemActionDispatcher:
                 _time.sleep(delay)
 
     @classmethod
-    def system_control(cls, action: str, value: Optional[str] = None) -> Tuple[bool, str]:
+    def system_control(cls, action: str, value: Optional[str] = None, confirmed: bool = False) -> Tuple[bool, str]:
+        """Run a PC control, asking first for risky ones and remembering how to undo it."""
+        act = (action or "").strip().lower()
+        try:
+            from productivity.undo import RISKY_ACTIONS, confirmation_gate, undo_journal
+        except Exception:
+            return cls._system_control_impl(act, value)
+        if not confirmed and confirmation_gate.needs_confirmation(act):
+            title = ""
+            if act == "close_window":
+                try:
+                    _, title, _ = cls._find_target_window(focus="active")
+                except Exception:
+                    title = "this window"
+            question = RISKY_ACTIONS[act].format(title=title or "this window")
+            return False, confirmation_gate.ask(act, question, lambda: cls._system_control_impl(act, value))
+        before = undo_journal.before_system_action(act, value)
+        ok, msg = cls._system_control_impl(act, value)
+        if ok:
+            undo_journal.after_system_action(act, value, before)
+            cls._log_habit("system_control", {"action": act, **({"value": value} if value else {})})
+        return ok, msg
+
+    @staticmethod
+    def _log_habit(tool: str, args: Dict[str, Any]):
+        try:
+            from productivity.routines import routine_store
+            routine_store.log_action(tool, args)
+        except Exception:
+            pass
+
+    @classmethod
+    def _system_control_impl(cls, action: str, value: Optional[str] = None) -> Tuple[bool, str]:
         """
         Execute Windows power, display, audio, media, window, screenshot, and theme controls:
         - lock, minimize_all, screenshot, dark_mode, light_mode, brightness
@@ -1328,6 +1499,41 @@ Write-Output $res.Text
         joined = " · ".join(clean_lines) if clean_lines else " ".join(ocr_txt.split())
         return (joined[:max_len] + "...") if len(joined) > max_len else joined
 
+    # "what's my battery level", "is my battery charging", "battery" -- but not "a battery of tests".
+    _BATTERY_QUERY = re.compile(
+        r"\b(?:battery\s+(?:level|status|percent(?:age)?|charge|life|left|remaining|health)"
+        r"|(?:my|the|laptop|pc|computer)\s+battery|how\s+much\s+battery|is\s+(?:it|my\s+laptop)\s+charging)\b"
+        r"|^battery$"
+    )
+    # Filler people put before a command: "hey aura please", "can you", "I want you to".
+    _POLITE_PREFIX = re.compile(
+        r"^(?:(?:hey|hi|ok|okay)\s+)?(?:aura\s+)?(?:please\s+)?"
+        r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+(?:want|need)\s+you\s+to\s+)?(?:please\s+)?"
+    )
+    _COMMAND_START = re.compile(
+        r"^(?:open|launch|start|run|lock|take|save|capture|make|switch|turn|enable|disable|set|change|"
+        r"increase|decrease|lower|raise|mute|unmute|play|pause|resume|next|previous|skip|snap|"
+        r"maximi[sz]e|minimi[sz]e|close|show|hide|go|search|look\s+up|google|find|view|explore|"
+        r"write|note|remind|timer|alarm|reminder|wake\s+me|put|use|volume|brightness|screenshot|"
+        r"screen\s*(?:shot|capture)|youtube|louder|quieter|dark|light)\b"
+    )
+    # "show me how to lock my computer" starts with a verb but is still a question.
+    _QUESTION_HINT = re.compile(
+        r"\b(?:how\s+(?:to|do|does|can|could|would|should)|why|tutorial|explain|meaning\s+of|"
+        r"what\s+(?:is|are|does)|should\s+i|is\s+it\s+(?:safe|ok|okay|good|better))\b"
+    )
+
+    @classmethod
+    def _looks_like_command(cls, clean_punct: str) -> bool:
+        """True when the utterance is an instruction to act, not a question or remark."""
+        stripped = cls._POLITE_PREFIX.sub("", clean_punct, count=1).strip()
+        if not cls._COMMAND_START.match(stripped):
+            return False
+        # A web search only opens a browser, and its words are the search terms.
+        if re.match(r"^(?:search|look\s+up|google|youtube)\b", stripped):
+            return True
+        return not cls._QUESTION_HINT.search(stripped)
+
     @classmethod
     def parse_and_execute(cls, text: str) -> Optional[str]:
         """
@@ -1349,17 +1555,11 @@ Write-Output $res.Text
         if any(w in clean_punct for w in ["what date", "today's date", "todays date", "what is the date", "what day is", "current date", "what is today"]):
             return cls.get_system_info("date")[1]
 
-        if "battery" in clean_punct:
+        if cls._BATTERY_QUERY.search(clean_punct):
             return cls.get_system_info("battery")[1]
 
         if any(w in clean_punct for w in ["cpu usage", "ram usage", "memory usage", "processor usage"]):
             return cls.get_system_info("cpu")[1]
-
-        # 1.5 Voice Timers & Reminders
-        timer_parsed = cls._parse_timer_command(clean_punct)
-        if timer_parsed is not None:
-            secs, label = timer_parsed
-            return cls.schedule_timer(secs, label)[1]
 
         # 2. Pure "read clipboard" command (summarize/explain/fix clipboard routes to LLM)
         if re.search(r"^(?:read|show|what is in|what's in)\s+(?:the\s+|my\s+)?clipboard$", clean_punct):
@@ -1377,6 +1577,36 @@ Write-Output $res.Text
                 if preview:
                     return f"On '{win_title}', I see: {preview}"
             return f"Your active window is '{win_title}', but no readable text was detected."
+
+        # User macros fire only on their whole trigger phrase ("focus mode", "run focus mode").
+        try:
+            from ai.macros import macro_manager
+            macro_reply = macro_manager.try_run_macro(text, cls)
+            if macro_reply:
+                return macro_reply
+        except Exception:
+            pass
+
+        # Reminders, to-dos, clipboard history, layouts, notes, calendar, rewrite, undo, yes/cancel...
+        try:
+            from productivity.intents import handle_utterance
+            productivity_reply = handle_utterance(text)
+            if productivity_reply:
+                return productivity_reply
+        except Exception as e:
+            logger.warning("Productivity command failed: %s", e)
+
+        # Everything below changes something on the PC. Run it only for commands
+        # ("lock my pc", "can you open chrome"); questions and remarks ("how do I lock my
+        # computer", "is dark mode better") go to the AI, which can still call the same tools.
+        if not cls._looks_like_command(clean_punct):
+            return None
+
+        # 3.4 Voice Timers & Reminders
+        timer_parsed = cls._parse_timer_command(clean_punct)
+        if timer_parsed is not None:
+            secs, label = timer_parsed
+            return cls.schedule_timer(secs, label)[1]
 
         # 3.5 Power, Theme, Screenshot & Brightness Controls
         if re.search(r"\b(?:lock\s+(?:the\s+|my\s+)?(?:pc|computer|laptop|screen|workstation))\b", clean_punct):
@@ -1431,14 +1661,6 @@ Write-Output $res.Text
         if note_match:
             return cls.save_note(note_match.group(1))[1]
 
-        try:
-            from ai.macros import macro_manager
-            macro_reply = macro_manager.try_run_macro(text, cls)
-            if macro_reply:
-                return macro_reply
-        except Exception:
-            pass
-
         # 4. Folder Opening (handles STT homophones like "open downward folder" -> Downloads)
         folder_cmd = re.search(
             r"\b(?:open|show|explore|go to|launch)\s+(?:the\s+|my\s+)?([a-z\s]+?)\s*(?:folder|directory)\b",
@@ -1456,21 +1678,26 @@ Write-Output $res.Text
         if direct_folder:
             return cls.open_folder(direct_folder.group(1))[1]
 
-        # 5. Search and Open File (e.g. "open result pdf from file" or "open my resume on desktop")
+        # 5. Desktop Applications (before file search, so "open file explorer" launches Explorer,
+        # and before the generic "google" web search, so "open Google Chrome" never searches Google)
+        app_match = re.search(
+            r"\b(?:open|launch|start)\s+(?:the\s+|my\s+)?(microsoft\s+edge|msedge|edge|google\s+chrome|chrome|vs\s*code|vscode|visual\s+studio\s+code|spotify|discord|browser|notepad|calculator|calc|task\s+manager|file\s+explorer|file\s+manager|explorer|terminal|powershell|cmd|settings)\b"
+            r"(?!\s+(?:file|files|pdf|doc|docx|document|folder))",
+            clean_punct
+        )
+        if app_match:
+            app_name = app_match.group(1)
+            if re.fullmatch(r"file\s+manager", app_name):
+                app_name = "file explorer"
+            return cls.open_application(app_name)[1]
+
+        # 6. Search and Open File (e.g. "open result pdf from file" or "open my resume on desktop")
         if re.search(r"\b(open|find|view|launch|show)\b", clean_punct) and (
             re.search(r"\b(pdf|file|files|document|doc|docx|xlsx|sheet|txt|csv)\b", clean_punct)
             or re.search(r"\b(?:on|in|from)\s+(?:the\s+|my\s+)?(?:desktop|downloads?|documents?)\b", clean_punct)
         ):
             ext = ".pdf" if "pdf" in clean_punct else None
             return cls.search_and_open_file(query=clean_punct, extension=ext)[1]
-
-        # 6. Desktop Applications (checked BEFORE generic "google" web search so "open Google Chrome" never searches Google!)
-        app_match = re.search(
-            r"\b(?:open|launch|start)\s+(?:the\s+)?(microsoft\s+edge|msedge|edge|google\s+chrome|chrome|vs\s*code|vscode|visual\s+studio\s+code|spotify|discord|browser|notepad|calculator|calc|task\s+manager|file\s+explorer|explorer|terminal|powershell|cmd|settings)\b",
-            clean_punct
-        )
-        if app_match:
-            return cls.open_application(app_match.group(1))[1]
 
         # 7. Web & YouTube Actions
         if "youtube" in clean_punct or "you tube" in clean_punct:
@@ -1540,12 +1767,14 @@ Write-Output $res.Text
                 return {
                     "success": bool(sel),
                     "selected_text": sel,
-                    "message": "Captured highlighted selection." if sel else "No highlighted text found; clipboard is empty.",
+                    "message": "Captured highlighted selection." if sel else "Nothing is selected in the window behind AURA; ask the user to highlight the text first.",
                 }
             elif tool_name == "system_control":
                 act = str(params.get("action", ""))
                 val = params.get("value")
                 ok, msg = cls.system_control(act, val)
+                if not ok and "Say yes" in msg:
+                    msg += " (Ask the user; after a clear yes, call confirm_pending_action.)"
                 return {"success": ok, "message": msg}
             elif tool_name == "read_document":
                 ok, content = cls.read_document(
@@ -1570,6 +1799,10 @@ Write-Output $res.Text
                 ok, msg = macro_manager.run_macro_by_name(str(params.get("name", "")), cls)
                 return {"success": ok, "message": msg}
             else:
+                from productivity.intents import execute_tool
+                result = execute_tool(tool_name, params)
+                if result is not None:
+                    return result
                 return {"success": False, "message": f"Unknown tool: {tool_name}"}
         except Exception as e:
             logger.error("Tool execution error (%s): %s", tool_name, e)
@@ -1808,7 +2041,7 @@ Write-Output $res.Text
                         required=["query"]
                     )
                 ),
-            ]
+            ] + _productivity_gemini_declarations()
         )
 
     @staticmethod
@@ -2040,10 +2273,24 @@ Write-Output $res.Text
                     },
                 },
             })
+        try:
+            from productivity.intents import openai_schemas
+            schemas.extend(openai_schemas())
+        except Exception:
+            pass
         if tool_names is not None:
             allowed = set(tool_names)
             return [s for s in schemas if (s.get("function") or {}).get("name") in allowed]
         return schemas
+
+
+def _productivity_gemini_declarations():
+    try:
+        from productivity.intents import gemini_declarations
+        return gemini_declarations()
+    except Exception as e:
+        logger.warning("Productivity tools unavailable for Gemini: %s", e)
+        return []
 
 
 action_dispatcher = SystemActionDispatcher()

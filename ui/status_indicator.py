@@ -15,7 +15,7 @@ from ui.theme import (
     QCOLOR_BG_ROOT,
     COLOR_STATUS_IDLE, COLOR_STATUS_LISTENING, COLOR_STATUS_PROCESSING,
     COLOR_STATUS_SPEAKING, COLOR_STATUS_RECONNECTING, COLOR_STATUS_ERROR,
-    COLOR_AURA_CORAL, FONT_FAMILY_PRIMARY,
+    FONT_FAMILY_PRIMARY,
 )
 
 logger = logging.getLogger("AURA.FloatingIndicator")
@@ -42,6 +42,7 @@ class FloatingStatusIndicator(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
 
         self._drag_position = QPoint()
+        self._position_restored = False
         self._current_state = "IDLE"
         self._active_since = 0.0
         self._size_anim = None
@@ -71,12 +72,12 @@ class FloatingStatusIndicator(QWidget):
 
         self.text_label = QLabel("Ready")
         self.text_label.setStyleSheet(
-            f"color: #F5F3FA; font-weight: 600; font-size: 11px; font-family: {FONT_FAMILY_PRIMARY};"
+            f"color: #ECEEF2; font-weight: 600; font-size: 12px; font-family: {FONT_FAMILY_PRIMARY};"
         )
 
         self.elapsed_lbl = QLabel("")
         self.elapsed_lbl.setStyleSheet(
-            "color: #B87CF8; font-weight: 700; font-size: 10px; font-family: 'Consolas', monospace;"
+            "color: #5EEAD4; font-weight: 700; font-size: 12px; font-family: 'Consolas', monospace;"
         )
         self.elapsed_lbl.hide()
 
@@ -88,11 +89,11 @@ class FloatingStatusIndicator(QWidget):
         self.level_bar.setFixedWidth(56)
         self.level_bar.setStyleSheet(f"""
             QProgressBar {{
-                background-color: #1B152B;
+                background-color: #161922;
                 border-radius: 2px;
             }}
             QProgressBar::chunk {{
-                background-color: {COLOR_AURA_CORAL};
+                background-color: {COLOR_STATUS_IDLE};
                 border-radius: 2px;
             }}
         """)
@@ -178,10 +179,10 @@ class FloatingStatusIndicator(QWidget):
         if self._current_state == "LISTENING":
             val = max(-60, min(0, int(dbfs)))
             self.level_bar.setValue(val)
-            chunk_color = "#FF5252" if is_clipping else COLOR_AURA_CORAL
+            chunk_color = "#F87171" if is_clipping else COLOR_STATUS_IDLE
             self.level_bar.setStyleSheet(f"""
                 QProgressBar {{
-                    background-color: #1B152B;
+                    background-color: #161922;
                     border-radius: 2px;
                 }}
                 QProgressBar::chunk {{
@@ -195,6 +196,38 @@ class FloatingStatusIndicator(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._apply_no_activate_style()
+        if not self._position_restored:
+            self._position_restored = True
+            self._restore_position()
+
+    def _restore_position(self):
+        """Put the pill where the user last dragged it (ui.floating_x / ui.floating_y), or top-centre
+        of the main screen the first time or if that spot is no longer on any screen."""
+        from PySide6.QtGui import QGuiApplication
+        try:
+            from settings.settings_manager import settings_manager
+            x = int(settings_manager.get("ui.floating_x", -1))
+            y = int(settings_manager.get("ui.floating_y", -1))
+        except Exception:
+            x = y = -1
+        if x >= 0 and y >= 0 and QGuiApplication.screenAt(QPoint(x + self.COMPACT_W // 2, y + self.COMPACT_H // 2)):
+            self.move(x - (self.width() - self.COMPACT_W) // 2, y)
+            return
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            self.move(area.x() + (area.width() - self.width()) // 2, area.y() + 12)
+
+    def _save_position(self):
+        # Store the compact pill's top-left; the pill grows and shrinks around its centre
+        geo = self.geometry()
+        x = geo.x() + (geo.width() - self.COMPACT_W) // 2
+        try:
+            from settings.settings_manager import settings_manager
+            settings_manager.set("ui.floating_x", int(x), auto_save=False)
+            settings_manager.set("ui.floating_y", int(geo.y()), auto_save=True)
+        except Exception as e:
+            logger.debug("Could not save indicator position: %s", e)
 
     def _apply_no_activate_style(self):
         """Enforce Win32 WS_EX_NOACTIVATE extended style."""
@@ -212,7 +245,7 @@ class FloatingStatusIndicator(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setBrush(QBrush(QCOLOR_BG_ROOT))
         border_alpha = 145 if self._current_state != "IDLE" else 95
-        painter.setPen(QPen(QColor(184, 124, 248, border_alpha), 1))
+        painter.setPen(QPen(QColor(94, 234, 212, border_alpha), 1))
         radius = min(21, self.height() // 2)
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)
 
@@ -224,4 +257,10 @@ class FloatingStatusIndicator(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.LeftButton and not self._drag_position.isNull():
             self.move(event.globalPosition().toPoint() - self._drag_position)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and not self._drag_position.isNull():
+            self._drag_position = QPoint()
+            self._save_position()
             event.accept()

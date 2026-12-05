@@ -24,14 +24,14 @@ class ModelManagerDialog(QDialog):
         self.setWindowTitle("AURA Offline Model Manager")
         self.resize(620, 460)
         self.setStyleSheet("""
-            QDialog { background-color: #100D19; color: #F5F5F7; }
-            QListWidget { background-color: #171226; color: #EFEBF8; border: 1px solid #2D2347; border-radius: 10px; padding: 6px; }
+            QDialog { background-color: #0C0D13; color: #ECEEF2; }
+            QListWidget { background-color: #12141C; color: #ECEEF2; border: 1px solid #2A2F3F; border-radius: 10px; padding: 6px; }
             QListWidget::item { padding: 8px; border-radius: 6px; }
-            QListWidget::item:selected { background-color: #2A2044; color: #FFFFFF; }
-            QPushButton { background-color: #231A38; color: #F5F5F7; border: 1px solid rgba(184,124,248,0.35); border-radius: 8px; padding: 7px 14px; font-weight: 600; }
-            QPushButton:hover { background-color: #322452; }
-            QProgressBar { background-color: #1A142B; border: 1px solid #2F254A; border-radius: 6px; text-align: center; color: #FFFFFF; }
-            QProgressBar::chunk { background-color: #6C38F7; border-radius: 5px; }
+            QListWidget::item:selected { background-color: #2A2F3F; color: #FFFFFF; }
+            QPushButton { background-color: #1C1F2B; color: #ECEEF2; border: 1px solid rgba(94, 234, 212, 0.35); border-radius: 8px; padding: 7px 14px; font-weight: 600; }
+            QPushButton:hover { background-color: #30364A; }
+            QProgressBar { background-color: #161922; border: 1px solid #2A2F3F; border-radius: 6px; text-align: center; color: #FFFFFF; }
+            QProgressBar::chunk { background-color: #5EEAD4; border-radius: 5px; }
         """)
         self._busy = False
         self._progress_signal.connect(self._on_progress)
@@ -49,7 +49,7 @@ class ModelManagerDialog(QDialog):
         layout.setSpacing(10)
 
         hdr = QLabel("Download or remove local HuggingFace GGUF & Whisper models:")
-        hdr.setStyleSheet("color: #C4B5FD; font-size: 13px; font-weight: 600;")
+        hdr.setStyleSheet("color: #5EEAD4; font-size: 13px; font-weight: 600;")
         layout.addWidget(hdr)
 
         self.list_models = QListWidget()
@@ -62,7 +62,7 @@ class ModelManagerDialog(QDialog):
         layout.addWidget(self.progress)
 
         self.lbl_status = QLabel("Select any model to download or free disk space.")
-        self.lbl_status.setStyleSheet("color: #A1A1AA; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #A3A9B4; font-size: 12px;")
         layout.addWidget(self.lbl_status)
 
         btn_row = QHBoxLayout()
@@ -150,16 +150,16 @@ class MacroEditorDialog(QDialog):
         self.setWindowTitle("AURA Voice Macro Editor")
         self.resize(620, 470)
         self.setStyleSheet("""
-            QDialog { background-color: #100D19; color: #F5F5F7; }
+            QDialog { background-color: #0C0D13; color: #ECEEF2; }
             QListWidget, QLineEdit, QTextEdit {
-                background-color: #171226; color: #EFEBF8; border: 1px solid #2D2347;
+                background-color: #12141C; color: #ECEEF2; border: 1px solid #2A2F3F;
                 border-radius: 8px; padding: 6px; font-size: 12px;
             }
             QPushButton {
-                background-color: #231A38; color: #F5F5F7; border: 1px solid rgba(184,124,248,0.35);
+                background-color: #1C1F2B; color: #ECEEF2; border: 1px solid rgba(94, 234, 212, 0.35);
                 border-radius: 8px; padding: 6px 12px; font-weight: 600;
             }
-            QPushButton:hover { background-color: #322452; }
+            QPushButton:hover { background-color: #30364A; }
         """)
         self._init_ui()
         self._reload_list()
@@ -172,7 +172,7 @@ class MacroEditorDialog(QDialog):
     def _init_ui(self):
         layout = QVBoxLayout(self)
         hdr = QLabel("Say any trigger phrase (or 'Run macro <name>') to execute all steps automatically:")
-        hdr.setStyleSheet("color: #C4B5FD; font-size: 12px;")
+        hdr.setStyleSheet("color: #5EEAD4; font-size: 12px;")
         layout.addWidget(hdr)
 
         body = QHBoxLayout()

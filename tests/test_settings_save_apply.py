@@ -117,8 +117,20 @@ def test_audio_tab_save_and_apply(qapp):
     settings_manager.save()
 
 
+def _wait_for(qapp, condition, timeout_s=3.0):
+    import time
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        qapp.processEvents()
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
 def test_settings_dialog_full_save_and_apply(qapp):
-    """End-to-end test of SettingsDialog saving all 5 tabs and emitting settings_applied."""
+    """Every control applies on its own (no Save button): changes are saved right away,
+    the app is told once, and closing keeps a half-typed field."""
     mock_shortcut_mgr = MagicMock(spec=ShortcutManager)
     mock_shortcut_mgr._shortcut = CapturedShortcut("F8", 0x77, 0x42, [])
 
@@ -130,79 +142,75 @@ def test_settings_dialog_full_save_and_apply(qapp):
     mock_chime = MagicMock(spec=ChimePlayer)
     mock_cred = MagicMock(spec=CredentialManager)
     mock_cred.get_api_key.return_value = "AIzaSyTestKey123"
-
-    dialog = SettingsDialog(
-        shortcut_manager=mock_shortcut_mgr,
-        microphone=mock_mic,
-        audio_player=mock_player,
-        credential_manager=mock_cred,
-        chime_player=mock_chime
-    )
-
-    applied_called = []
-    dialog.settings_applied.connect(lambda: applied_called.append(True))
+    mock_cred.is_api_key_configured.return_value = True
 
     # Snapshot original values so running tests doesn't leave side effects in user settings
-    orig_vals = {
-        "ai.engine_mode": settings_manager.get("ai.engine_mode"),
-        "ai.model": settings_manager.get("ai.model"),
-        "ai.language": settings_manager.get("ai.language"),
-        "ui.start_minimized": settings_manager.get("ui.start_minimized"),
-        "system.minimize_to_tray": settings_manager.get("system.minimize_to_tray"),
-        "system.notifications_enabled": settings_manager.get("system.notifications_enabled"),
-        "system.prevent_duplicate_instances": settings_manager.get("system.prevent_duplicate_instances"),
-        "ui.show_floating_indicator": settings_manager.get("ui.show_floating_indicator"),
-        "privacy.retain_transcripts": settings_manager.get("privacy.retain_transcripts"),
-        "privacy.retain_audio": settings_manager.get("privacy.retain_audio"),
-        "privacy.strict_zero_listen_idle": settings_manager.get("privacy.strict_zero_listen_idle"),
-    }
+    keys = [
+        "ai.engine_mode", "ai.model", "ai.language", "ui.start_minimized", "system.minimize_to_tray",
+        "system.notifications_enabled", "system.prevent_duplicate_instances", "ui.show_floating_indicator",
+        "privacy.retain_transcripts", "privacy.retain_audio", "privacy.strict_zero_listen_idle",
+        "system.start_with_windows",
+    ]
+    orig_vals = {k: settings_manager.get(k) for k in keys}
+    settings_manager.set("ai.engine_mode", "local", auto_save=False)
+    settings_manager.set("ai.language", "Indian English", auto_save=False)
 
-    # 1. Modify Intelligence
-    dialog._set_engine_mode_ui("cloud")
-    dialog.combo_model.setCurrentIndex(0)  # gemini-2.5-flash-native-audio-latest
-    dialog.txt_language.setText("British English")
+    with patch("app.lifecycle.WindowsStartupManager.set_startup_enabled") as mock_startup,          patch("app.lifecycle.WindowsStartupManager.is_startup_enabled", return_value=True):
+        dialog = SettingsDialog(
+            shortcut_manager=mock_shortcut_mgr,
+            microphone=mock_mic,
+            audio_player=mock_player,
+            credential_manager=mock_cred,
+            chime_player=mock_chime
+        )
+        applied_called = []
+        dialog.settings_applied.connect(lambda: applied_called.append(True))
+        try:
+            # 1. Intelligence: the engine buttons commit on click (a key is saved)
+            dialog.btn_engine_cloud.click()
+            assert settings_manager.get("ai.engine_mode") == "cloud"
+            dialog.combo_model.setCurrentIndex(0)
 
-    # 2. Modify System
-    dialog.chk_startup.setChecked(False)
-    dialog.chk_start_minimized.setChecked(True)
-    dialog.chk_tray.setChecked(False)
-    dialog.chk_notifs.setChecked(False)
-    dialog.chk_single_instance.setChecked(True)
-    dialog.chk_floating.setChecked(True)
+            # 2. System
+            dialog.chk_startup.setChecked(not dialog.chk_startup.isChecked())
+            dialog.chk_startup.setChecked(False)
+            dialog.chk_start_minimized.setChecked(True)
+            dialog.chk_tray.setChecked(False)
+            dialog.chk_notifs.setChecked(False)
+            dialog.chk_single_instance.setChecked(True)
+            dialog.chk_floating.setChecked(True)
 
-    # 3. Modify Privacy
-    dialog.chk_retain_transcripts.setChecked(True)
-    dialog.chk_retain_audio.setChecked(False)
-    dialog.chk_strict_idle.setChecked(True)
+            # 3. Privacy
+            dialog.chk_retain_transcripts.setChecked(True)
+            dialog.chk_retain_audio.setChecked(False)
+            dialog.chk_strict_idle.setChecked(True)
 
-    # Click Save & Apply
-    with patch("app.lifecycle.WindowsStartupManager.set_startup_enabled") as mock_startup:
-        dialog._save_all_and_close()
-        mock_startup.assert_called_with(False, start_minimized=True)
+            # No Save button: the changes land on their own a moment later
+            assert _wait_for(qapp, lambda: settings_manager.get("privacy.strict_zero_listen_idle") is True)
+            assert settings_manager.get("ai.model") == dialog.combo_model.itemText(0)
+            assert settings_manager.get("ui.start_minimized") is True
+            assert settings_manager.get("system.minimize_to_tray") is False
+            assert settings_manager.get("system.notifications_enabled") is False
+            assert settings_manager.get("system.prevent_duplicate_instances") is True
+            assert settings_manager.get("ui.show_floating_indicator") is True
+            assert settings_manager.get("privacy.retain_transcripts") is True
+            assert settings_manager.get("privacy.retain_audio") is False
+            mock_startup.assert_called_with(False, start_minimized=True)
 
-    assert len(applied_called) == 1, "settings_applied signal must be emitted on Save & Apply"
+            # The app re-applies once for the whole burst of changes
+            assert _wait_for(qapp, lambda: len(applied_called) >= 1)
+            qapp.processEvents()
+            assert len(applied_called) == 1, "settings_applied should fire once per burst of changes"
+            assert "Saved" in dialog.lbl_applied.text()
 
-    # Verify settings persisted
-    assert settings_manager.get("ai.engine_mode") == "cloud"
-    assert settings_manager.get("ai.model") == "gemini-2.5-flash-native-audio-latest"
-    assert settings_manager.get("ai.language") == "British English"
-    assert settings_manager.get("ui.start_minimized") is True
-    assert settings_manager.get("system.minimize_to_tray") is False
-    assert settings_manager.get("system.notifications_enabled") is False
-    assert settings_manager.get("system.prevent_duplicate_instances") is True
-    assert settings_manager.get("ui.show_floating_indicator") is True
-    assert settings_manager.get("privacy.retain_transcripts") is True
-    assert settings_manager.get("privacy.retain_audio") is False
-    assert settings_manager.get("privacy.strict_zero_listen_idle") is True
-
-    # Reset cleanly
-    for k, v in orig_vals.items():
-        if v is not None:
-            settings_manager.set(k, v, auto_save=False)
-    settings_manager.save()
-    settings_manager.set("ui.show_floating_indicator", False)
-    settings_manager.set("privacy.retain_transcripts", False)
-    settings_manager.set("privacy.retain_audio", False)
-    settings_manager.set("privacy.strict_zero_listen_idle", False)
-    settings_manager.set("ai.language", "Indian English")
-    settings_manager.save()
+            # A typed field counts when you leave it, or when the window closes
+            dialog.txt_language.setText("British English")
+            dialog.done(0)
+            assert settings_manager.get("ai.language") == "British English"
+        finally:
+            for k, v in orig_vals.items():
+                if v is not None:
+                    settings_manager.set(k, v, auto_save=False)
+            settings_manager.set("ai.language", "Indian English", auto_save=False)
+            settings_manager.save()
+            dialog.deleteLater()

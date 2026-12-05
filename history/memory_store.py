@@ -157,6 +157,74 @@ class MemoryStore:
                 logger.debug("Memory recall error: %s", e)
                 return []
 
+    # ------------------------------------------------------------------ Memory page
+    def list_entries(self, kind: Optional[str] = None, search: str = "", limit: int = 300) -> List[Dict[str, str]]:
+        """Newest first, for the Memory page. kind: 'fact', 'turn' or None for both."""
+        clauses, params = [], []
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if search.strip():
+            clauses.append("(question LIKE ? OR answer LIKE ?)")
+            like = f"%{search.strip()}%"
+            params += [like, like]
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self._lock:
+            try:
+                with self._connect() as conn:
+                    rows = conn.execute(
+                        f"SELECT rowid, kind, question, answer, created_at FROM memories_fts {where} "
+                        "ORDER BY rowid DESC LIMIT ?", (*params, max(1, int(limit)))).fetchall()
+                    return [{"id": int(r["rowid"]), "kind": str(r["kind"]), "question": str(r["question"]),
+                             "answer": str(r["answer"]), "created_at": str(r["created_at"])} for r in rows]
+            except Exception as e:
+                logger.debug("Memory list failed: %s", e)
+                return []
+
+    def update_entry(self, entry_id: int, answer: str, question: Optional[str] = None) -> bool:
+        text = (answer or "").strip()
+        if not text:
+            return self.delete_entry(entry_id)
+        with self._lock:
+            self._last_pair = None
+            try:
+                with self._connect() as conn:
+                    if question is None:
+                        cur = conn.execute("UPDATE memories_fts SET answer = ? WHERE rowid = ?",
+                                           (text[:1200], int(entry_id)))
+                    else:
+                        cur = conn.execute("UPDATE memories_fts SET question = ?, answer = ? WHERE rowid = ?",
+                                           (question.strip()[:600], text[:1200], int(entry_id)))
+                    conn.commit()
+                    return cur.rowcount > 0
+            except Exception as e:
+                logger.debug("Memory update failed: %s", e)
+                return False
+
+    def delete_entry(self, entry_id: int) -> bool:
+        with self._lock:
+            self._last_pair = None
+            try:
+                with self._connect() as conn:
+                    cur = conn.execute("DELETE FROM memories_fts WHERE rowid = ?", (int(entry_id),))
+                    conn.commit()
+                    return cur.rowcount > 0
+            except Exception as e:
+                logger.debug("Memory delete failed: %s", e)
+                return False
+
+    def forget_matching(self, text: str) -> int:
+        """'Forget that I like tea': delete saved facts that contain these words."""
+        words = [w for w in self._extract_fts_terms(text)]
+        if not words:
+            return 0
+        removed = 0
+        for entry in self.list_entries(kind="fact", limit=2000):
+            body = entry["answer"].lower()
+            if all(w in body for w in words):
+                removed += int(self.delete_entry(entry["id"]))
+        return removed
+
     def count(self) -> int:
         with self._lock:
             try:

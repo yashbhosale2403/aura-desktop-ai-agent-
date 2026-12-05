@@ -82,6 +82,20 @@ def main():
     qapp.setOrganizationName("AURA")
     qapp.setQuitOnLastWindowClosed(False)  # Allow background tray execution!
 
+    # Follow Windows' "Make text bigger" setting (Qt only follows display scaling)
+    try:
+        from ui.text_scale import install_text_scaling
+        install_text_scaling(qapp)
+    except Exception as exc:
+        logger.warning("Text size setting not applied: %s", exc)
+
+    # Screen-reader names for icon-only controls, and a visible keyboard focus outline
+    try:
+        from ui.a11y import install_accessibility
+        install_accessibility(qapp)
+    except Exception as exc:
+        logger.warning("Accessibility helpers not installed: %s", exc)
+
     # Set application icon for Windows taskbar and top-level windows
     from ui.app_icon import get_app_icon
     qapp.setWindowIcon(get_app_icon())
@@ -98,7 +112,11 @@ def main():
     guard = SingleInstanceGuard()
     if guard.is_already_running():
         logger.warning("Single-instance mutex held by unresponsive instance. Cleaning up ghost processes...")
-        SingleInstanceGuard.cleanup_ghost_instances()
+        if SingleInstanceGuard.cleanup_ghost_instances():
+            if presplash is not None:
+                presplash.close()
+            logger.info("Running AURA instance answered after finishing startup. Exiting duplicate process.")
+            sys.exit(0)
         guard.release()
         if guard.is_already_running():
             if presplash is not None:

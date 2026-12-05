@@ -1,59 +1,69 @@
 :root {
-  /* Core Palette — Deep Obsidian & Violet Editorial System */
-  --bg-void: #07060b;
-  --bg-elevated: #0f0c18;
-  --bg-surface: #151223;
-  --bg-surface-hover: #1d1831;
+  /* Surfaces — deep cosmic obsidian, matched to the desktop app (ui/theme.py) */
+  --bg: #04050b;
+  --bg-2: #080a14;
+  --bg-3: #0c1020;
+  --surface: rgba(17, 22, 41, 0.55);
+  --surface-strong: rgba(20, 26, 48, 0.82);
+  --surface-hover: rgba(30, 38, 66, 0.7);
 
-  --ink-primary: #f5f2ff;
-  --ink-secondary: #b9b1d4;
-  --ink-muted: #847ca3;
+  /* Ink */
+  --ink: #f5f3fa;
+  --ink-2: #b4adcc;
+  --ink-3: #8a83a3;
 
-  --violet-electric: #8b5cf6;
-  --violet-bright: #a855f7;
-  --violet-soft: #c49bff;
-  --cyan-telemetry: #38bdf8;
+  /* AURA spectrum */
+  --cyan: #22d3ee;
+  --blue: #3b82f6;
+  --violet: #6c38f7;
+  --indigo: #5122e5;
+  --lavender: #b87cf8;
+  --glow: #a259ff;
+  --magenta: #e860ac;
+  --peach: #ffaa8a;
+  --coral: #ff9575;
 
-  --hairline: rgba(235, 229, 255, 0.14);
-  --hairline-strong: rgba(235, 229, 255, 0.28);
-  --violet-ring: rgba(168, 85, 247, 0.42);
+  --grad-aura: linear-gradient(100deg, #22d3ee 0%, #6c8cff 28%, #a259ff 52%, #e860ac 78%, #ffaa8a 100%);
+  --grad-aura-soft: linear-gradient(120deg, rgba(34, 211, 238, 0.18), rgba(162, 89, 255, 0.18), rgba(232, 96, 172, 0.14));
 
-  /* Typography */
-  --font-display: 'Instrument Serif', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --line: rgba(196, 186, 255, 0.11);
+  --line-strong: rgba(196, 186, 255, 0.22);
 
-  /* Fluid Typographic Scale (modeled on DBW 1440px -> 390px clamp discipline) */
-  --text-hero: clamp(50px, 6.6vw, 108px);
-  --text-h2: clamp(46px, 6vw, 90px);
-  --text-lead: clamp(22px, 3vw, 44px);
-  --text-h3: clamp(26px, 3.2vw, 48px);
-  --text-link-md: clamp(19px, 1.65vw, 25px);
-  --text-cta: clamp(15px, 1.15vw, 18px);
-  --text-body-lg: clamp(15px, 1.2vw, 18px);
-  --text-body: clamp(14px, 1.08vw, 16px);
-  --text-eyebrow: clamp(12px, 0.95vw, 14px);
-  --text-legend: clamp(11px, 0.764vw, 12px);
+  /* Ambient glow (re-tinted per section from JS) */
+  --glow-a: #6c38f7;
+  --glow-b: #22d3ee;
 
-  /* Layout Rhythm */
-  --container-w: calc(100% - 4.167vw);
-  --container-max: 1520px;
-  --header-height: 75px;
+  /* Type */
+  --font-display: 'Sora', 'Segoe UI', system-ui, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  /* Motion Timing */
-  --ease-editorial: cubic-bezier(0.19, 1, 0.22, 1);
-  --ease-wipe: cubic-bezier(0.7, 0, 0.3, 1);
+  --fs-hero: clamp(3.1rem, 8.4vw, 8.75rem);
+  --fs-h2: clamp(2.4rem, 5.6vw, 5.4rem);
+  --fs-h3: clamp(1.45rem, 2.2vw, 2.1rem);
+  --fs-lead: clamp(1.05rem, 1.35vw, 1.3rem);
+  --fs-body: clamp(0.95rem, 1.05vw, 1.03rem);
+  --fs-small: 0.86rem;
+  --fs-mono: 0.75rem;
+
+  /* Layout */
+  --container: min(1320px, calc(100% - clamp(2.5rem, 6vw, 6rem)));
+  --radius-sm: 10px;
+  --radius: 18px;
+  --radius-lg: 28px;
+  --header-h: 76px;
+  --section-pad: clamp(6rem, 12vw, 11rem);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.76, 0, 0.24, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 640px) {
   :root {
-    --container-w: calc(100% - 60px);
-  }
-}
-
-@media (max-width: 600px) {
-  :root {
-    --container-w: calc(100% - 40px);
-    --header-height: 64px;
+    --header-h: 64px;
+    --container: calc(100% - 2.25rem);
   }
 }

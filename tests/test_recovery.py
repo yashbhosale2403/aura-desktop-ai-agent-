@@ -46,8 +46,8 @@ def test_credential_manager_masking():
     assert CredentialManager.mask_key("AIzaSyB1234567890abcdefghijklmnopqr") == "AIzaSy...opqr"
 
 
-def test_windows_startup_manager():
-    # Test setting startup enabled and disabled
+def test_windows_startup_manager(fake_startup_registry):
+    # Runs against conftest's in-memory Run key, never the real registry
     assert WindowsStartupManager.set_startup_enabled(True, start_minimized=True) is True
     assert WindowsStartupManager.is_startup_enabled() is True
 
@@ -57,8 +57,5 @@ def test_windows_startup_manager():
     # Disable startup
     assert WindowsStartupManager.set_startup_enabled(False) is True
     assert WindowsStartupManager.is_startup_enabled() is False
-
-    # Re-enable for the user
-    assert WindowsStartupManager.set_startup_enabled(True, start_minimized=True) is True
-    assert WindowsStartupManager.is_startup_enabled() is True
+    assert fake_startup_registry.values == {}
 

@@ -40,8 +40,8 @@ class SplashWindow(QWidget):
         self.card.setObjectName("SplashCard")
         self.card.setStyleSheet("""
             QFrame#SplashCard {
-                background-color: rgba(15, 11, 25, 248);
-                border: 1px solid rgba(184, 124, 248, 0.42);
+                background-color: rgba(10, 11, 16, 248);
+                border: 1px solid rgba(94, 234, 212, 0.42);
                 border-top: 1px solid rgba(255, 255, 255, 0.18);
                 border-radius: 18px;
             }
@@ -49,7 +49,7 @@ class SplashWindow(QWidget):
         shadow = QGraphicsDropShadowEffect(self.card)
         shadow.setBlurRadius(32)
         shadow.setOffset(0, 8)
-        shadow.setColor(QColor(108, 56, 247, 115))
+        shadow.setColor(QColor(0, 0, 0, 160))
         self.card.setGraphicsEffect(shadow)
 
         layout = QVBoxLayout(self.card)
@@ -63,10 +63,10 @@ class SplashWindow(QWidget):
         self.logo_badge = QLabel()
         self.logo_badge.setFixedSize(46, 46)
         self.logo_badge.setAlignment(Qt.AlignCenter)
-        self.logo_badge.setPixmap(vector_icon("sparkles", "#C49BFF", 26).pixmap(26, 26))
+        self.logo_badge.setPixmap(vector_icon("sparkles", "#99F6E4", 26).pixmap(26, 26))
         self.logo_badge.setStyleSheet(
-            "background-color: rgba(108, 56, 247, 0.24); "
-            "border: 1px solid rgba(184, 124, 248, 0.45); "
+            "background-color: rgba(94, 234, 212, 0.14); "
+            "border: 1px solid rgba(94, 234, 212, 0.45); "
             "border-radius: 13px;"
         )
         top_row.addWidget(self.logo_badge)
@@ -77,13 +77,13 @@ class SplashWindow(QWidget):
         self.title_lbl = QLabel("AURA")
         self.title_lbl.setStyleSheet(
             "color: #FFFFFF; font-size: 20px; font-weight: 800; "
-            "letter-spacing: 1.5px; border: none; background: transparent;"
+            "letter-spacing: 1.1px; border: none; background: transparent;"
         )
         title_col.addWidget(self.title_lbl)
 
         self.headline_lbl = QLabel("AURA is launching...")
         self.headline_lbl.setStyleSheet(
-            "color: #C4B5FD; font-size: 13px; font-weight: 600; "
+            "color: #5EEAD4; font-size: 13px; font-weight: 600; "
             "border: none; background: transparent;"
         )
         title_col.addWidget(self.headline_lbl)
@@ -101,14 +101,14 @@ class SplashWindow(QWidget):
         self.progress_bar.setFixedHeight(8)
         self.progress_bar.setStyleSheet("""
             QProgressBar {
-                background-color: #1D1631;
-                border: 1px solid rgba(184, 124, 248, 0.20);
+                background-color: #1A1D27;
+                border: 1px solid rgba(94, 234, 212, 0.20);
                 border-radius: 4px;
             }
             QProgressBar::chunk {
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #6C38F7, stop:0.55 #A855F7, stop:1 #E860AC
+                    stop:0 #5EEAD4, stop:0.55 #5EEAD4, stop:1 #A78BFA
                 );
                 border-radius: 4px;
             }
@@ -121,7 +121,7 @@ class SplashWindow(QWidget):
 
         self.status_lbl = QLabel("Initializing core subsystems...")
         self.status_lbl.setStyleSheet(
-            "color: #9D95B5; font-size: 11px; font-weight: 500; "
+            "color: #A3A9B4; font-size: 12px; font-weight: 500; "
             "border: none; background: transparent;"
         )
         footer_row.addWidget(self.status_lbl, 1)
@@ -129,7 +129,7 @@ class SplashWindow(QWidget):
         self.pct_lbl = QLabel("0%")
         self.pct_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.pct_lbl.setStyleSheet(
-            "color: #B87CF8; font-size: 11px; font-weight: 700; "
+            "color: #5EEAD4; font-size: 12px; font-weight: 700; "
             "font-family: 'Consolas', monospace; border: none; background: transparent;"
         )
         footer_row.addWidget(self.pct_lbl)
@@ -183,6 +183,9 @@ class SplashWindow(QWidget):
         if app is not None:
             app.processEvents()
             if clamped > start_val and clamped < 100:
+                # Blocking startup steps follow, so show the real value now rather than a half-run animation
+                if self._bar_anim is not None:
+                    self._bar_anim.stop()
                 self.progress_bar.setValue(clamped)
                 app.processEvents()
 

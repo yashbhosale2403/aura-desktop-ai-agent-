@@ -1,0 +1,538 @@
+.hero {
+  --state-color: #b87cf8;
+  position: relative;
+  min-height: max(100svh, 760px);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: calc(var(--header-h) + 2rem) 0 9rem;
+  isolation: isolate;
+}
+
+/* ---------- Orb ---------- */
+.hero__orb-wrap,
+.hero__orb-inner {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.hero__orb {
+  position: absolute;
+  inset: 0;
+}
+
+.hero__orb canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.hero__orb-glow {
+  position: absolute;
+  top: 50%;
+  left: 73.5%;
+  width: min(42vw, 620px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--state-color) 42%, transparent) 0%, transparent 62%);
+  opacity: 0.4;
+  transition: background 1.2s var(--ease-out);
+  animation: glowBreath 6s ease-in-out infinite;
+}
+
+@keyframes glowBreath {
+  50% {
+    opacity: 0.35;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+.hero[data-state='listening'] .hero__orb-glow {
+  animation-duration: 1.4s;
+}
+
+.orb--fallback {
+  background: radial-gradient(circle at 72% 50%, rgba(162, 89, 255, 0.55), rgba(34, 211, 238, 0.2) 18%, transparent 32%);
+}
+
+/* ---------- Floating chips ---------- */
+.hero__chips {
+  position: absolute;
+  top: 12%;
+  bottom: 14%;
+  left: 47%;
+  right: 2%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.hero__chip {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+.hero__chip-inner {
+  display: grid;
+  gap: 2px;
+  padding: 0.6rem 0.9rem;
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(30, 36, 66, 0.55), rgba(10, 12, 26, 0.55));
+  border: 1px solid var(--line-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.8);
+  animation: chipFloat 7s ease-in-out infinite;
+  white-space: nowrap;
+}
+
+@keyframes chipFloat {
+  50% {
+    translate: 0 -14px;
+  }
+}
+
+.hero__chip-label {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.hero__chip-sub {
+  font-size: 0.68rem;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Copy ---------- */
+.hero__content {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: start;
+  gap: 1.6rem;
+}
+
+.hero__content > * {
+  max-width: min(640px, 52vw);
+}
+
+.hero__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.35rem 0.95rem 0.35rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(10px);
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  transition: border-color 0.3s, color 0.3s;
+}
+
+.hero__badge:hover {
+  border-color: rgba(34, 211, 238, 0.5);
+  color: var(--ink);
+}
+
+.hero__badge-new {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--grad-aura);
+  color: #05060d;
+  font-weight: 700;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hero__title {
+  font-size: var(--fs-hero);
+  max-width: none !important;
+}
+
+.hero__title .split__accent {
+  padding-right: 0.12em;
+}
+
+.hero__sub {
+  font-size: var(--fs-lead);
+  line-height: 1.55;
+  color: var(--ink-2);
+  max-width: 34rem !important;
+}
+
+.hero__ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+
+.hero__fine {
+  color: var(--ink-3);
+}
+
+/* ---------- Dock: transcript + Dynamic Island ---------- */
+.hero__dock {
+  position: absolute;
+  z-index: 3;
+  left: 73.5%;
+  bottom: 2.6rem;
+  transform: translateX(-50%);
+  width: min(440px, 92vw);
+}
+
+.hero__dock-inner {
+  display: grid;
+  justify-items: center;
+  gap: 0.9rem;
+}
+
+.talk {
+  width: 100%;
+  padding: 1rem 1.1rem;
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(26, 32, 60, 0.78), rgba(8, 10, 22, 0.82));
+  border: 1px solid var(--line-strong);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 30px 70px -25px rgba(0, 0, 0, 0.9);
+  display: grid;
+  gap: 0.7rem;
+  opacity: 0;
+  transform: translateY(16px) scale(0.97);
+  transition: opacity 0.5s var(--ease-out), transform 0.7s var(--ease-out);
+  pointer-events: none;
+}
+
+.talk.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.talk__row {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 0.6rem;
+  align-items: start;
+}
+
+.talk__row--aura {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.4s, transform 0.5s var(--ease-out);
+}
+
+.talk__row--aura.is-on {
+  opacity: 1;
+  transform: none;
+}
+
+.talk__who {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--coral);
+  padding-top: 0.2rem;
+}
+
+.talk__who--aura {
+  color: var(--cyan);
+}
+
+.talk__text {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ink);
+  min-height: 1.4em;
+}
+
+.talk__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  background: rgba(232, 96, 172, 0.12);
+  color: var(--magenta);
+  font-size: 0.68rem;
+}
+
+.talk__spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.talk__caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--coral);
+  animation: caret 0.8s steps(1) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The Dynamic Island pill */
+.island {
+  --c: var(--state-color);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 300px;
+  padding: 0.55rem 0.6rem 0.55rem 0.8rem;
+  border-radius: 999px;
+  background: #05060c;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 10%, transparent), 0 18px 50px -12px color-mix(in srgb, var(--c) 55%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: min-width 0.7s var(--ease-spring), border-color 0.6s, box-shadow 0.6s, transform 0.4s var(--ease-out);
+}
+
+.island:hover {
+  transform: translateY(-2px);
+}
+
+.island:active,
+.island[data-state='listening'] {
+  min-width: 360px;
+  transform: scale(1.03);
+}
+
+.island::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid var(--c);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.island[data-state='listening']::after {
+  animation: ripple 1.3s var(--ease-out) infinite;
+}
+
+@keyframes ripple {
+  0% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18, 1.6);
+  }
+}
+
+.island__viz {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 0.2rem;
+}
+
+.island__viz span {
+  width: 3px;
+  height: 30%;
+  border-radius: 3px;
+  background: var(--c);
+  box-shadow: 0 0 8px var(--c);
+  animation: vizIdle 2.4s ease-in-out infinite;
+  transition: background 0.6s;
+}
+
+@keyframes vizIdle {
+  50% {
+    height: 55%;
+  }
+}
+
+.island[data-state='listening'] .island__viz span {
+  animation: vizLoud 0.45s ease-in-out infinite alternate;
+}
+
+.island[data-state='listening'] .island__viz span:nth-child(2n) {
+  animation-duration: 0.32s;
+}
+.island[data-state='listening'] .island__viz span:nth-child(3n) {
+  animation-duration: 0.55s;
+}
+
+@keyframes vizLoud {
+  from {
+    height: 18%;
+  }
+  to {
+    height: 100%;
+  }
+}
+
+.island[data-state='processing'] .island__viz span {
+  animation: vizThink 0.9s ease-in-out infinite;
+}
+
+@keyframes vizThink {
+  0%,
+  100% {
+    height: 20%;
+    opacity: 0.4;
+  }
+  50% {
+    height: 70%;
+    opacity: 1;
+  }
+}
+
+.island[data-state='speaking'] .island__viz span {
+  animation: vizSpeak 0.6s ease-in-out infinite alternate;
+}
+
+.island[data-state='speaking'] .island__viz span:nth-child(odd) {
+  animation-duration: 0.42s;
+}
+
+@keyframes vizSpeak {
+  from {
+    height: 25%;
+  }
+  to {
+    height: 85%;
+  }
+}
+
+.island__text {
+  flex: 1;
+  display: grid;
+  text-align: left;
+  line-height: 1.25;
+}
+
+.island__text strong {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--c);
+  transition: color 0.6s;
+}
+
+.island__text small {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+
+.island__key {
+  flex-shrink: 0;
+}
+
+/* ---------- Scroll cue ---------- */
+.hero__scroll {
+  position: absolute;
+  left: calc((100% - var(--container)) / 2);
+  bottom: 2.4rem;
+  z-index: 3;
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  color: var(--ink-3);
+}
+
+.hero__scroll-line {
+  width: 1px;
+  height: 56px;
+  background: linear-gradient(transparent, var(--ink-3));
+  position: relative;
+  overflow: hidden;
+}
+
+.hero__scroll-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -40%;
+  width: 1px;
+  height: 40%;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+  animation: scrollDrop 2s var(--ease-in-out) infinite;
+}
+
+@keyframes scrollDrop {
+  to {
+    top: 110%;
+  }
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) and (min-aspect-ratio: 1.15) {
+  .hero__content > * {
+    max-width: min(560px, 55vw);
+  }
+}
+
+@media (max-aspect-ratio: 1.15) {
+  .hero {
+    align-items: flex-end;
+    padding-top: 46svh;
+    padding-bottom: 14rem;
+  }
+  .hero__content > * {
+    max-width: 100%;
+  }
+  .hero__orb-glow {
+    left: 50%;
+    top: 30%;
+    width: 110vw;
+  }
+  .hero__chips {
+    display: none;
+  }
+  .hero__dock {
+    left: 50%;
+    bottom: 1.4rem;
+  }
+  .hero__scroll {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .hero {
+    padding-top: 40svh;
+    padding-bottom: 12.5rem;
+  }
+  .hero__ctas {
+    width: 100%;
+  }
+  .hero__ctas .magnetic,
+  .hero__ctas .btn {
+    width: 100%;
+  }
+  .island,
+  .island:active,
+  .island[data-state='listening'] {
+    min-width: 0;
+    width: 100%;
+  }
+}

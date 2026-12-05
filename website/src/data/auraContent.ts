@@ -267,7 +267,7 @@ export const FEATURE_CATEGORIES: FeatureCategory[] = [
     shortLabel: 'AI Engines',
     eyebrow: 'CLOUD GEMINI LIVE + OFFLINE VULKAN QWEN',
     headline: 'Switch between zero-VRAM cloud streaming and private Vulkan GPU models.',
-    countLabel: '12 Engine Capabilities',
+    countLabel: '13 Engine Capabilities',
     items: [
       {
         id: 'gemini-live-duplex',
@@ -306,6 +306,14 @@ export const FEATURE_CATEGORIES: FeatureCategory[] = [
         badge: 'Qwen2.5-1.5B + VL-3B',
         description: 'Routes text, tools, and screen queries automatically with low-RAM 0.5B fallback.',
         scope: 'Offline',
+      },
+      {
+        id: 'hybrid-router',
+        title: 'Hybrid Per-Question Routing',
+        badge: '@cloud · @offline',
+        description: 'PC-bound work stays local; fresh facts and big questions go to Gemini, with a 6s fallback to your PC.',
+        scope: 'Hybrid',
+        highlight: true,
       },
       {
         id: 'lite-tier',
@@ -703,7 +711,7 @@ export const FEATURE_CATEGORIES: FeatureCategory[] = [
     shortLabel: 'UX & Security',
     eyebrow: 'PYSIDE6 COCKPIT + FTS5 + WINDOWS DPAPI',
     headline: 'Sub-50ms startup, unobtrusive tray presence, and hardware-encrypted secrets.',
-    countLabel: '7 Core Foundations',
+    countLabel: '9 Core Foundations',
     items: [
       {
         id: 'ux-staged-startup',
@@ -733,6 +741,20 @@ export const FEATURE_CATEGORIES: FeatureCategory[] = [
         title: 'Tray Daemon & Power Recovery',
         badge: 'Single-Instance IPC',
         description: 'Minimizes to color-coded waveform tray icon with sleep/wake hook and audio recovery.',
+        scope: 'Desktop',
+      },
+      {
+        id: 'ux-welcome',
+        title: 'First-Run Welcome & Mic Check',
+        badge: 'Offline or Gemini',
+        description: 'Pick offline (no key) or paste a Gemini key, then a live mic check confirms AURA can hear you.',
+        scope: 'Desktop',
+      },
+      {
+        id: 'ux-a11y',
+        title: 'Narrator, Focus & Text Size',
+        badge: 'Accessibility',
+        description: 'Screen-reader names, visible keyboard focus, and Windows "Make text bigger" up to 225%.',
         scope: 'Desktop',
       },
       {
@@ -1134,7 +1156,7 @@ export const COMMAND_PALETTE_ITEMS: CommandEntry[] = [
     kind: 'Prefix',
     environment: 'Desktop + Web',
     description: 'Inspect active window via PrintWindow, WinRT OCR, and vision.',
-    targetSection: '#features',
+    targetSection: '#demo',
   },
   {
     trigger: '@note',
@@ -1148,69 +1170,219 @@ export const COMMAND_PALETTE_ITEMS: CommandEntry[] = [
     kind: 'Prefix',
     environment: 'Desktop + Web',
     description: 'Search and extract PDF, DOCX, CSV, JSON, MD, and TXT files.',
-    targetSection: '#features',
+    targetSection: '#demo',
   },
   {
     trigger: '@macro',
     kind: 'Prefix',
     environment: 'Windows Desktop',
     description: 'Run multi-step routines like work mode, focus mode, or end work.',
-    targetSection: '#features',
+    targetSection: '#demo',
   },
   {
     trigger: 'Ctrl + Shift + Space',
     kind: 'Shortcut',
     environment: 'Global Win32 Hook',
     description: 'Summon or dismiss the translucent floating Spotlight bar anywhere.',
-    targetSection: '#experience',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'F8 / Copilot F23 / Num /',
     kind: 'Shortcut',
     environment: 'Global Win32 Hook',
     description: 'Push or toggle-to-talk with strict zero-listen idle at rest.',
-    targetSection: '#how-it-works',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'F9 / Ctrl + N',
     kind: 'Shortcut',
     environment: 'Windows Desktop',
     description: 'Flush Live and local context to start a clean conversation topic.',
-    targetSection: '#features',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'Ctrl + T',
     kind: 'Shortcut',
     environment: 'Windows Desktop',
     description: 'Focus silent text input with Up/Down prompt history recall.',
-    targetSection: '#features',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'Ctrl + H',
     kind: 'Shortcut',
     environment: 'Windows Desktop',
     description: 'Open searchable SQLite FTS5 history with MD, JSON, and TXT export.',
-    targetSection: '#experience',
+    targetSection: '#screens',
   },
   {
     trigger: 'Ctrl + R / Ctrl + Shift + S',
     kind: 'Shortcut',
     environment: 'Windows Desktop',
     description: 'Replay last spoken answer or explain currently highlighted text.',
-    targetSection: '#features',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'Ctrl + , / Esc',
     kind: 'Shortcut',
     environment: 'Windows Desktop',
     description: 'Open two-pane settings or halt recording, generation, and audio.',
-    targetSection: '#features',
+    targetSection: '#hotkeys',
   },
   {
     trigger: 'replace_selection',
     kind: 'Tool',
     environment: 'Windows OS Tool',
     description: 'Rewrite highlighted text cleanly in place via Win32 Ctrl+V.',
-    targetSection: '#features',
+    targetSection: '#demo',
   },
+];
+
+/* ------------------------------------------------------------------ */
+/* Redesign data: navigation, hero dialogue, engine modes, hotkeys    */
+/* ------------------------------------------------------------------ */
+
+export const TOTAL_FEATURES = FEATURE_CATEGORIES.reduce((sum, c) => sum + c.items.length, 0);
+
+export const NAV_LINKS = [
+  { id: 'cockpit', label: 'Product' },
+  { id: 'pipeline', label: 'How it works' },
+  { id: 'demo', label: 'Demo' },
+  { id: 'engines', label: 'Engines' },
+  { id: 'features', label: 'Features' },
+  { id: 'voice', label: 'Voice' },
+  { id: 'security', label: 'Privacy' },
+];
+
+export type IslandState = 'idle' | 'listening' | 'processing' | 'speaking';
+
+/** Status colours used by the real app (ui/theme.py COLOR_STATUS_*). */
+export const ISLAND_STATES: Record<IslandState, { label: string; color: string; hint: string }> = {
+  idle: { label: 'Ready', color: '#b87cf8', hint: 'Hold F8 or press and hold here' },
+  listening: { label: 'Listening', color: '#ff9575', hint: 'Release to send' },
+  processing: { label: 'Thinking', color: '#e860ac', hint: 'Routing to the right engine' },
+  speaking: { label: 'Speaking', color: '#22d3ee', hint: 'Answer ready' },
+};
+
+export const HERO_DIALOGUES = [
+  {
+    ask: 'What is on my screen right now?',
+    tool: 'capture_screen_for_vision',
+    answer: 'A PowerShell build failed on line 14: the module path is missing. Want the fixed command?',
+  },
+  {
+    ask: 'Open VS Code and set a 25 minute focus timer',
+    tool: 'run_macro · focus mode',
+    answer: 'VS Code is open and a 25:00 timer is running on your Dynamic Island.',
+  },
+  {
+    ask: 'Make the highlighted email shorter and more formal',
+    tool: 'replace_selection',
+    answer: 'Done. I rewrote your selection in place without switching windows.',
+  },
+  {
+    ask: 'Summarize the Q3 review PDF in my Downloads',
+    tool: 'read_document',
+    answer: 'Three risks found: vendor lock-in, a late audit, and unowned on-call. Saved as a note.',
+  },
+];
+
+export const MARQUEE_ROWS = [
+  ['Push-to-Talk', 'Screen Vision', 'Spotlight Bar', '16 OS Tools', 'Offline Qwen', 'Gemini Live', 'Voice Macros'],
+  ['DPAPI Vault', 'Zero-Listen Idle', 'WinRT OCR', 'Dynamic Island', 'FTS5 Memory', 'Piper Neural TTS', 'Hybrid Routing'],
+];
+
+export const HERO_CHIPS = [
+  { label: '@screen', sub: 'WinRT OCR', x: 34, y: 2, depth: 0.6 },
+  { label: 'F8', sub: 'Push-to-Talk', x: 90, y: 12, depth: 1 },
+  { label: 'Ctrl + Shift + Space', sub: 'Spotlight', x: 6, y: 56, depth: 0.8 },
+  { label: 'Qwen 7B', sub: 'Vulkan offline', x: 95, y: 46, depth: 0.5 },
+  { label: 'Gemini Live', sub: 'Duplex voice', x: 97, y: 74, depth: 0.7 },
+  { label: 'DPAPI', sub: 'Encrypted keys', x: 8, y: 84, depth: 0.9 },
+];
+
+export const COCKPIT_HOTSPOTS = [
+  { id: 'nav', x: 8.5, y: 25.4, title: '5 workspace pages', body: 'Overview, Conversations, Tools & Macros, Voice & Models, Quick Settings.' },
+  { id: 'engine', x: 42.3, y: 5.9, title: '1-click engine switch', body: 'Flip between Cloud, Hybrid and 100% Offline without restarting.' },
+  { id: 'orb', x: 46.6, y: 20.7, title: 'Live waveform orb', body: 'Tap to speak or hold your hotkey. Colours follow the live state.' },
+  { id: 'recent', x: 87.8, y: 12, title: 'Recent conversations', body: 'SQLite FTS5 memory, grouped by topic and instantly searchable.' },
+  { id: 'controls', x: 87.8, y: 38.5, title: 'Quick controls', body: 'Voice persona, SOLA speed, screenshot, theme, mute and documents.' },
+  { id: 'insights', x: 94, y: 59, title: 'Telemetry sparklines', body: 'Saved turns, response latency, CPU and RAM, updated live.' },
+  { id: 'suggest', x: 46.6, y: 94, title: 'One-tap suggestions', body: 'Read screen, explain selection, summarize clipboard, start a timer.' },
+];
+
+export const STATS = [
+  { value: TOTAL_FEATURES, suffix: '', label: 'Shipped capabilities' },
+  { value: 16, suffix: '', label: 'Native OS tools' },
+  { value: 18, suffix: '', label: 'System controls' },
+  { value: 15, suffix: '', label: 'Cloud & neural voices' },
+  { value: 6, suffix: '', label: 'Offline model tiers' },
+  { value: 50, prefix: '<', suffix: 'ms', label: 'Cold-start splash' },
+];
+
+export type EngineMode = 'offline' | 'hybrid' | 'cloud';
+export type Where = 'PC' | 'Cloud' | '—';
+
+/** Mirrors ai/hybrid_router.py MODE_CHART (what, Offline, Hybrid, Cloud). */
+export const MODE_CHART: Array<{ what: string; offline: Where; hybrid: Where; cloud: Where }> = [
+  { what: 'Voice to text', offline: 'PC', hybrid: 'PC', cloud: 'Cloud' },
+  { what: 'PC commands, apps, timers', offline: 'PC', hybrid: 'PC', cloud: 'Cloud' },
+  { what: 'Reading your screen', offline: 'PC', hybrid: 'PC', cloud: 'Cloud' },
+  { what: 'Selection, clipboard, files', offline: 'PC', hybrid: 'PC', cloud: 'Cloud' },
+  { what: 'Web, news, prices', offline: '—', hybrid: 'Cloud', cloud: 'Cloud' },
+  { what: 'Questions, coding, writing', offline: 'PC', hybrid: 'Cloud', cloud: 'Cloud' },
+  { what: 'History', offline: 'PC', hybrid: 'PC', cloud: 'PC' },
+];
+
+export const ENGINE_MODES: Record<
+  EngineMode,
+  { label: string; tagline: string; internet: string; key: string; vram: string; vramPct: number; notes: string[] }
+> = {
+  offline: {
+    label: 'Offline',
+    tagline: 'Everything stays on this PC. No key, no internet.',
+    internet: 'Not needed',
+    key: 'No API key',
+    vram: '0.5 – 5.2 GB',
+    vramPct: 62,
+    notes: ['Faster-Whisper + Silero VAD speech', 'Qwen 0.5B – 7B on Vulkan or CUDA', '4 Piper neural voices at 24 kHz'],
+  },
+  hybrid: {
+    label: 'Hybrid',
+    tagline: 'Private work stays local. Big questions go to Gemini.',
+    internet: 'For web & big questions',
+    key: 'Gemini key',
+    vram: '~1.5 GB',
+    vramPct: 30,
+    notes: ['Voice is turned into text on your PC first', 'Say @cloud or @offline to override', 'Falls back to your PC after 6 s'],
+  },
+  cloud: {
+    label: 'Cloud',
+    tagline: 'Gemini Live duplex voice with zero local weights.',
+    internet: 'Required',
+    key: 'Gemini key',
+    vram: '0 MB',
+    vramPct: 2,
+    notes: ['Real-time duplex audio over WebSocket', 'Whisper, Qwen and Piper fully evicted', 'REST fallback with gemini-3.5-flash-lite'],
+  },
+};
+
+export interface HotkeyCombo {
+  id: string;
+  keys: string[];
+  title: string;
+  description: string;
+}
+
+/** Keys reference ids used by the on-screen keyboard. */
+export const HOTKEY_COMBOS: HotkeyCombo[] = [
+  { id: 'ptt', keys: ['F8'], title: 'Push or toggle to talk', description: 'Hold to speak. Also Copilot key (F23), Num /, Right Ctrl or Right Alt.' },
+  { id: 'spotlight', keys: ['CtrlL', 'ShiftL', 'Space'], title: 'Spotlight bar', description: 'Summon the translucent command overlay over any window, even fullscreen.' },
+  { id: 'topic', keys: ['F9'], title: 'New topic', description: 'Flush Gemini Live and local context for a clean conversation.' },
+  { id: 'silent', keys: ['CtrlL', 'T'], title: 'Silent input', description: 'Jump to the text bar with Up / Down prompt history.' },
+  { id: 'history', keys: ['CtrlL', 'H'], title: 'History', description: 'Topic-grouped FTS5 search with MD, JSON and TXT export.' },
+  { id: 'replay', keys: ['CtrlL', 'R'], title: 'Replay answer', description: 'Speak the last answer again at your chosen SOLA speed.' },
+  { id: 'explain', keys: ['CtrlL', 'ShiftL', 'S'], title: 'Explain selection', description: 'Explain whatever text is highlighted in the active app.' },
+  { id: 'settings', keys: ['CtrlL', 'Comma'], title: 'Settings', description: 'Open the two-pane settings window.' },
+  { id: 'stop', keys: ['Esc'], title: 'Emergency stop', description: 'Instantly halt recording, generation and audio playback.' },
+  { id: 'numslash', keys: ['NumSlash'], title: 'Num / talk key', description: 'Laptop-friendly alternative push-to-talk key.' },
 ];

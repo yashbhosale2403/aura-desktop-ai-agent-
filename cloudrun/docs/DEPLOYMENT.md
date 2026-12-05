@@ -103,6 +103,7 @@ Then verify <http://localhost:8080/healthz> and <http://localhost:8080/>.
 | `AURA_ACCESS_TOKEN` | `""` | Recommended | Workspace passphrase (`X-AURA-Token` / Bearer) |
 | `ALLOW_UNAUTHENTICATED_DEMO` | `false` | Only if public | Allows unauthenticated demo when no access token set |
 | `RATE_LIMIT_PER_MINUTE` | `20` | No | Per-IP sliding-window cap on AI routes |
+| `TRUSTED_PROXY_HOPS` | `1` | No | How many proxies append the client IP to `X-Forwarded-For` (Cloud Run alone = 1, behind an extra load balancer = 2). The IP is read that many entries from the right, so callers can't fake it |
 | `DAILY_AI_REQUEST_CAP` | `400` | No | Instance-wide daily cap against abuse |
 | `MAX_IMAGE_BYTES` | `5242880` | No | Max screenshot upload size (5 MB) |
 | `MAX_DOCUMENT_BYTES` | `10485760` | No | Max document upload size (10 MB) |

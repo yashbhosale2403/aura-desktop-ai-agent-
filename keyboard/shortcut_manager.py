@@ -56,6 +56,14 @@ class ShortcutManager:
         # Capture session if user is currently configuring shortcut
         self._capture_session: Optional[ShortcutCaptureSession] = None
 
+        # Extra global hotkeys (set by the app): voice typing, rewrite menu, explain an area
+        self.on_dictation_down: Optional[Callable[[], None]] = None
+        self.on_dictation_up: Optional[Callable[[], None]] = None
+        self.on_rewrite: Optional[Callable[[], None]] = None
+        self.on_region: Optional[Callable[[], None]] = None
+        self._dictation_held = False
+        self._poll_interval = 0.012  # 50 ms in low-power mode
+
         # Wire listener callback
         self.listener.set_callback(self._on_raw_key_event)
 
@@ -268,7 +276,7 @@ class ShortcutManager:
         """Layer 2: Direct Win32 hardware polling via GetAsyncKeyState at 12ms intervals."""
         user32 = ctypes.windll.user32
         while self._running_polling:
-            time.sleep(0.012)
+            time.sleep(self._poll_interval)
             if not self._enabled or not self._dual_layer_enabled or not self._shortcut or (self._capture_session and self._capture_session.active):
                 continue
 
@@ -328,6 +336,9 @@ class ShortcutManager:
                 self.on_spotlight()
             return
 
+        if self._handle_extra_hotkeys(event_type, vk_code, mods):
+            return
+
         if not self._shortcut:
             return
 
@@ -344,3 +355,36 @@ class ShortcutManager:
             if self._is_physically_held and (vk_code == self._shortcut.vk_code or (self._shortcut.is_copilot and vk_code == VK_F23)):
                 self._trigger_key_up()
 
+    def set_low_power(self, enabled: bool):
+        """Poll the backup key check less often on battery (the hook still catches every press)."""
+        self._poll_interval = 0.05 if enabled else 0.012
+
+    @staticmethod
+    def _mods_match(mods: Dict[str, bool], wanted) -> bool:
+        want = {m.lower() for m in (wanted or [])}
+        return all(bool(mods.get(m)) == (m in want) for m in ("ctrl", "alt", "shift", "win"))
+
+    def _handle_extra_hotkeys(self, event_type: str, vk_code: int, mods: Dict[str, bool]) -> bool:
+        """Voice typing (Ctrl+Alt+Space, hold or tap), rewrite menu (Ctrl+Alt+R), explain an area (Ctrl+Alt+E)."""
+        dict_vk = int(settings_manager.get("dictation.vk_code", 0x20) or 0)
+        if settings_manager.get("dictation.enabled", True) and dict_vk and vk_code == dict_vk:
+            if event_type == "down" and self._mods_match(mods, settings_manager.get("dictation.modifiers", ["ctrl", "alt"])):
+                if not self._dictation_held:  # ignore auto-repeat while held
+                    self._dictation_held = True
+                    if self.on_dictation_down:
+                        self.on_dictation_down()
+                return True
+            if event_type == "up" and self._dictation_held:
+                self._dictation_held = False
+                if self.on_dictation_up:
+                    self.on_dictation_up()
+                return True
+        if event_type != "down" or not (mods.get("ctrl") and mods.get("alt")) or mods.get("shift") or mods.get("win"):
+            return False
+        if vk_code == 0x52 and self.on_rewrite and settings_manager.get("productivity.rewrite_hotkey_enabled", True):
+            self.on_rewrite()
+            return True
+        if vk_code == 0x45 and self.on_region and settings_manager.get("productivity.region_hotkey_enabled", True):
+            self.on_region()
+            return True
+        return False

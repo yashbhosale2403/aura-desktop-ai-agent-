@@ -274,8 +274,8 @@ def test_keyword_highlighting():
     from ui.history_dialog import highlight_keywords
     # Basic highlighting
     res = highlight_keywords("The quick brown fox jumps over the lazy dog", "brown dog")
-    assert '<span style="background-color: rgba(108, 56, 247, 0.35);' in res
-    assert "184, 124, 248" in res
+    assert '<span style="background-color: rgba(94, 234, 212, 0.18);' in res
+    assert "#99F6E4" in res
     assert "brown" in res
     assert "dog" in res
 

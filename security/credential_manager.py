@@ -12,6 +12,7 @@ malicious process or a privileged local attacker.
 """
 
 import os
+import re
 import logging
 from typing import Optional
 import keyring
@@ -85,11 +86,28 @@ class CredentialManager:
 
         return None
 
+    # Gemini keys are "AIza" + 35 characters, or the newer "AQ." format. Anything else made of
+    # key-safe characters and long enough is accepted too, so a future format isn't locked out.
+    _CLASSIC_KEY = re.compile(r"AIza[0-9A-Za-z_\-]{35}")
+    _KEY_CHARS = re.compile(r"[0-9A-Za-z_.\-]{30,200}")
+
+    @classmethod
+    def looks_like_api_key(cls, api_key: Optional[str]) -> bool:
+        """Cheap offline check that catches typos, pasted sentences and placeholder text."""
+        key = (api_key or "").strip()
+        if key.startswith("AIza"):
+            return bool(cls._CLASSIC_KEY.fullmatch(key))
+        return bool(cls._KEY_CHARS.fullmatch(key))
+
     def set_api_key(self, api_key: str) -> bool:
-        """Save API key to Windows Credential Manager."""
+        """Save API key to Windows Credential Manager. Returns False (and keeps the old key)
+        when the text doesn't look like a Gemini API key."""
         if not api_key or not api_key.strip():
             return False
         clean_key = api_key.strip()
+        if not self.looks_like_api_key(clean_key):
+            logger.warning("Refused to save API key: it doesn't look like a Gemini API key.")
+            return False
         try:
             keyring.set_password(self.service_name, self.username, clean_key)
             logger.info("API key successfully saved to Windows Credential Manager.")

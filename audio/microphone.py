@@ -91,6 +91,10 @@ class MicrophoneManager:
         # Frame listeners for direct streaming
         self._frame_listeners: List[Callable[[bytes], None]] = []
 
+        # Idle-audio listeners (the opt-in "Hey AURA" wake word). They get frames only between
+        # turns, and never while strict privacy mode keeps the microphone closed when idle.
+        self._audio_listeners: List[Callable[[bytes], None]] = []
+
         # Audio stream buffer (pre-roll + active turn)
         self.stream_buffer = AudioStreamBuffer(pre_roll_ms=pre_roll_ms)
         
@@ -136,6 +140,32 @@ class MicrophoneManager:
         """Unregister an active-turn audio frame callback."""
         if listener in self._frame_listeners:
             self._frame_listeners.remove(listener)
+
+    def add_audio_listener(self, listener: Callable[[bytes], None]):
+        """Register a callback for processed idle (between-turn) audio frames."""
+        if listener not in self._audio_listeners:
+            self._audio_listeners.append(listener)
+
+    def remove_audio_listener(self, listener: Callable[[bytes], None]):
+        """Unregister an idle-audio callback."""
+        if listener in self._audio_listeners:
+            self._audio_listeners.remove(listener)
+
+    def set_strict_privacy_mode(self, enabled: bool):
+        """Apply the "close the microphone when idle" switch while the app runs.
+        On: no pre-roll buffering, and the device is released now (or when the current turn ends).
+        Off: reopen the device so the instant-start buffer and the wake word work again."""
+        enabled = bool(enabled)
+        if enabled == self.strict_privacy_mode:
+            return
+        self.strict_privacy_mode = enabled
+        if enabled:
+            if not self.stream_buffer.is_active:
+                self.stop()
+            logger.info("Strict privacy on: microphone closed between turns.")
+        else:
+            self.start()
+            logger.info("Strict privacy off: microphone kept open between turns.")
 
     def start(self) -> bool:
         """Start microphone input stream."""
@@ -273,6 +303,11 @@ class MicrophoneManager:
             # Idle: if strict privacy mode is on, zero buffering occurs while idle
             if not self.strict_privacy_mode:
                 self.stream_buffer.push_idle_frame(cleaned_bytes)
+                for listener in list(self._audio_listeners):
+                    try:
+                        listener(cleaned_bytes)
+                    except Exception as ex:
+                        logger.debug("Idle audio listener note: %s", ex)
 
         # 4. Notify UI of live audio levels (throttled to ~30 fps)
         now = time.perf_counter()

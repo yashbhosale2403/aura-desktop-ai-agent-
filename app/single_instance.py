@@ -100,31 +100,72 @@ class SingleInstanceGuard:
             logger.warning("Failed to signal existing instance: %s", e)
         return False
 
+    # A first launch can take several seconds to load models before its IPC server listens.
+    # Processes younger than this are still starting, not hung, and are never killed.
+    GHOST_MIN_AGE_SEC = 45.0
+    STARTUP_WAIT_SEC = 12.0
+
     @staticmethod
-    def cleanup_ghost_instances():
-        """If a mutex exists but no IPC responds, terminate hung duplicate background instances."""
+    def wait_for_existing_instance(timeout_sec: float = STARTUP_WAIT_SEC) -> bool:
+        """Keep trying to reach an instance that holds the mutex but isn't listening yet
+        (e.g. the user double-clicked the shortcut twice). True once it answers."""
+        import time
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if SingleInstanceGuard.notify_existing_instance():
+                return True
+            time.sleep(0.5)
+        return False
+
+    @staticmethod
+    def _is_aura_process(name: str, exe: str, cmdline: list) -> bool:
+        """True only for AURA itself: the AURA.exe build, or Python running this checkout's main.py.
+        Other Python programs, or anything that merely mentions "AURA", are left alone."""
+        name = (name or "").lower()
+        if name in ("aura.exe", "geminiptt.exe"):
+            return True
+        if "python" not in name:
+            return False
+        our_main = os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "main.py")))
+        for arg in cmdline or []:
+            try:
+                if os.path.normcase(os.path.abspath(arg)) == our_main:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    @staticmethod
+    def cleanup_ghost_instances() -> bool:
+        """If a mutex exists but no IPC responds, terminate hung duplicate background instances.
+        Returns True when the existing instance turned out to be alive (it answered), so the
+        caller should exit instead of starting a second copy."""
         try:
             import psutil
             import time
+            if SingleInstanceGuard.wait_for_existing_instance():
+                logger.info("Existing AURA instance finished starting and answered; not cleaning up.")
+                return True
             current_pid = os.getpid()
+            family = {current_pid, os.getppid()}
+            now = time.time()
             killed_any = False
-            for p in psutil.process_iter(['pid', 'name', 'cmdline']):
+            for p in psutil.process_iter(['pid', 'ppid', 'name', 'exe', 'cmdline', 'create_time']):
                 try:
                     pid = p.info['pid']
-                    if pid == current_pid:
+                    if pid in family or p.info.get('ppid') == current_pid:
                         continue
-                    name = (p.info.get('name') or "").lower()
-                    cmdline = " ".join(p.info.get('cmdline') or [])
-                    is_target = False
-                    if "aura.exe" in name or "geminiptt" in name:
-                        is_target = True
-                    elif "python" in name and ("main.py" in cmdline or "AURA" in cmdline):
-                        is_target = True
-
-                    if is_target:
-                        p.kill()
-                        killed_any = True
-                        logger.warning("Terminated unresponsive ghost AURA process PID %d (%s)", pid, name)
+                    name = p.info.get('name') or ""
+                    if not SingleInstanceGuard._is_aura_process(name, p.info.get('exe') or "", p.info.get('cmdline') or []):
+                        continue
+                    age = now - float(p.info.get('create_time') or now)
+                    if age < SingleInstanceGuard.GHOST_MIN_AGE_SEC:
+                        logger.info("AURA process PID %d is %.0fs old and may still be starting; leaving it.", pid, age)
+                        continue
+                    p.kill()
+                    killed_any = True
+                    logger.warning("Terminated unresponsive ghost AURA process PID %d (%s)", pid, name)
                 except Exception:
                     pass
 
@@ -139,6 +180,7 @@ class SingleInstanceGuard:
                 pass
         except Exception as e:
             logger.error("Error during ghost instance cleanup: %s", e)
+        return False
 
     def release(self):
         """Release the mutex handle on clean application exit."""

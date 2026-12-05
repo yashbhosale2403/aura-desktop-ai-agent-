@@ -180,8 +180,10 @@ def test_main_window_new_topic_button_and_shortcut(qapp):
 
     # Test reset_for_new_topic updates labels cleanly
     window.reset_for_new_topic()
-    assert "Hold your shortcut" in window.q_text_lbl.text()
     assert "New topic started" in window.a_text_lbl.text()
+    # A fresh topic has no question yet: the question card steps aside for suggestions
+    assert window.q_card.isHidden() is True
+    assert window.quick_chips_row.isHidden() is False
     window.close()
 
 

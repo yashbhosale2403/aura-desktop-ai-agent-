@@ -15,7 +15,7 @@ import ctypes
 from typing import Optional, Callable
 from google import genai
 from google.genai import types
-from ai.prompt_config import build_live_config, DEFAULT_MODEL, SYSTEM_INSTRUCTION
+from ai.prompt_config import build_live_config, live_generation_settings, DEFAULT_MODEL, SYSTEM_INSTRUCTION
 from ai.response_controller import ResponseController
 from diagnostics.performance_monitor import perf_monitor
 
@@ -146,7 +146,8 @@ class GeminiLiveSession:
                 config = build_live_config(
                     voice_name=self.voice,
                     language=self.language,
-                    resumption_handle=self._resumption_handle
+                    resumption_handle=self._resumption_handle,
+                    **live_generation_settings(),
                 )
 
                 async with self._client.aio.live.connect(model=self.model, config=config) as session:

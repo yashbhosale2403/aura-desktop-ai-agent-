@@ -164,9 +164,9 @@ class Win32PreSplash:
                     ps = PAINTSTRUCT()
                     hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
                     try:
-                        # Background #0F0B19 and border #B87CF8 -> RGB(15,11,25) / RGB(150,104,225)
-                        bg_brush = gdi32.CreateSolidBrush(_rgb(15, 11, 25))
-                        pen = gdi32.CreatePen(0, 2, _rgb(142, 92, 232))
+                        # Background #0A0B10 and a quiet border #2A2F3F
+                        bg_brush = gdi32.CreateSolidBrush(_rgb(10, 11, 16))
+                        pen = gdi32.CreatePen(0, 2, _rgb(42, 47, 63))
                         old_brush = gdi32.SelectObject(hdc, bg_brush)
                         old_pen = gdi32.SelectObject(hdc, pen)
                         gdi32.RoundRect(hdc, 0, 0, width - 1, height - 1, 24, 24)

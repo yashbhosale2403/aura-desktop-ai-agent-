@@ -295,7 +295,7 @@ def test_verification_suite():
 
             # Check keyword highlighting
             hl = highlight_keywords("What is distance to the moon?", "moon")
-            assert "#2997FF" in hl
+            assert "#99F6E4" in hl
             assert "moon" in hl
 
             # Check inline double-click renaming

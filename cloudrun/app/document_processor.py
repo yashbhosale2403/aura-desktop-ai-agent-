@@ -14,6 +14,10 @@ from typing import Dict
 from fastapi import HTTPException, status
 
 
+# document.xml of a normal 10 MB .docx is a few MB; a zip bomb inflates far past this, so reading stops here.
+MAX_DOCX_XML_BYTES = 25 * 1024 * 1024
+
+
 @dataclass
 class ExtractedDocument:
     filename: str
@@ -56,16 +60,32 @@ def extract_document_text(filename: str, ext: str, raw_bytes: bytes, max_chars: 
             with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
                 if "word/document.xml" not in zf.namelist():
                     raise ValueError("Missing word/document.xml in DOCX package.")
-                xml_bytes = zf.read("word/document.xml")
-            root = ET.fromstring(xml_bytes)
+                # Read through the decompressor with a hard cap instead of trusting the zip header
+                with zf.open("word/document.xml") as member:
+                    xml_bytes = member.read(MAX_DOCX_XML_BYTES + 1)
+            if len(xml_bytes) > MAX_DOCX_XML_BYTES:
+                raise HTTPException(
+                    status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                    detail=f"'{filename}' expands to more than {MAX_DOCX_XML_BYTES // (1024 * 1024)} MB when unzipped.",
+                )
+            # Stream the XML and stop once there is enough text, so memory stays small
             paras = []
-            for p in root.iter():
-                if p.tag.endswith("}p"):
-                    runs = [t.text for t in p.iter() if t.tag.endswith("}t") and t.text]
+            total = 0
+            for _event, elem in ET.iterparse(io.BytesIO(xml_bytes), events=("end",)):
+                if elem.tag.endswith("}p"):
+                    runs = [t.text for t in elem.iter() if t.tag.endswith("}t") and t.text]
                     if runs:
-                        paras.append("".join(runs))
+                        para = "".join(runs)
+                        paras.append(para)
+                        total += len(para) + 1
+                    elem.clear()
+                    if total > max_chars:
+                        break
+            del xml_bytes
             unit_count = max(1, len(paras))
             extracted = "\n".join(paras)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

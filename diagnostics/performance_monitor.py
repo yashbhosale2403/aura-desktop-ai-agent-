@@ -171,6 +171,11 @@ class PerformanceMonitor:
         self._current_turn = None
         return turn
 
+    def get_recent_latencies(self, count: int = 12) -> List[float]:
+        """Time until AURA started speaking (ms) for the most recent finished answers, oldest first."""
+        values = [t.keyup_to_first_audible_ms for t in list(self._history)]
+        return [v for v in values if v > 0][-count:]
+
     def get_latest_timings(self) -> Optional[TurnTimings]:
         if self._current_turn:
             return self._current_turn

@@ -1,0 +1,118 @@
+.pre {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  pointer-events: all;
+}
+
+.pre__half {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50.5%;
+  background: radial-gradient(ellipse at 50% 100%, #110d24 0%, #04050b 70%);
+}
+
+.pre__half--top {
+  top: 0;
+}
+
+.pre__half--bottom {
+  bottom: 0;
+  background: radial-gradient(ellipse at 50% 0%, #110d24 0%, #04050b 70%);
+}
+
+.pre__seam {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--grad-aura);
+  opacity: 0.5;
+}
+
+.pre__center {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 1.6rem;
+}
+
+.pre__ring {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+}
+
+.pre__ring svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 14px rgba(162, 89, 255, 0.6));
+}
+
+.pre__track {
+  fill: none;
+  stroke: rgba(196, 186, 255, 0.1);
+  stroke-width: 1.5;
+}
+
+.pre__progress {
+  fill: none;
+  stroke: url(#preGrad);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.pre__count {
+  font-family: var(--font-mono);
+  font-size: 1.35rem;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+
+.pre__word {
+  display: flex;
+  gap: 0.06em;
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(2.6rem, 6vw, 4.4rem);
+  letter-spacing: 0.18em;
+  line-height: 1;
+  padding: 0.05em 0 0.05em 0.18em;
+}
+
+.pre__char {
+  display: inline-block;
+  background: var(--grad-aura);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pre__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.pre__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan);
+  animation: pulseDot 0.9s ease-in-out infinite;
+}

@@ -118,7 +118,7 @@ def create_app(
 
     def _guard_ai_endpoint(request: Request) -> None:
         verify_access_policy(request, cfg)
-        ip = get_client_ip(request)
+        ip = get_client_ip(request, cfg.trusted_proxy_hops)
         allowed, reason = rate_limiter.check_and_consume(ip)
         if not allowed:
             raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=reason)

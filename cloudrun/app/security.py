@@ -61,11 +61,17 @@ class RateLimiter:
             return True, "ok"
 
 
-def get_client_ip(request: Request) -> str:
-    """Extract client IP safely respecting Cloud Run X-Forwarded-For proxy header."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
+def get_client_ip(request: Request, trusted_hops: int = 1) -> str:
+    """Client IP for rate limiting.
+
+    Clients can put anything in X-Forwarded-For; each trusted proxy (Cloud Run's front end)
+    appends the address it saw to the END. So read the entry `trusted_hops` from the right,
+    never the leftmost one, which a caller could change on every request to dodge the limit.
+    """
+    if trusted_hops > 0:
+        hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+        if hops:
+            return hops[-min(trusted_hops, len(hops))]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

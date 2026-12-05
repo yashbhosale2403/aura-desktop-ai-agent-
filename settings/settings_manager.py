@@ -4,13 +4,18 @@ Provides validated access to application preferences, default values,
 and change notification callbacks.
 """
 
+import copy
 import logging
 from typing import Dict, Any, List, Optional, Callable
 from settings.database import SettingsStorage
 
 logger = logging.getLogger("AURA.Settings")
 
+# Bumped when a stored value must be migrated on load (see SettingsManager.load).
+SETTINGS_VERSION = 2
+
 DEFAULT_SETTINGS: Dict[str, Any] = {
+    "settings_version": SETTINGS_VERSION,
     "shortcut": {
         "key_name": "F8",
         "vk_code": 0x77,  # VK_F8
@@ -47,12 +52,14 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "wake_word_enabled": False,
         "language": "Indian English",
         "short_answer_strict": True,
+        "answer_length": "",  # "brief", "normal", "detailed"; empty = Brief for cloud, Normal offline
         "max_output_tokens": 1000,
         "temperature": 0.3,
     },
     "ui": {
         "start_minimized": False,
         "show_floating_indicator": False,
+        "right_rail_collapsed": False,
         "floating_x": -1,
         "floating_y": -1,
     },
@@ -61,10 +68,40 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "minimize_to_tray": True,
         "notifications_enabled": True,
         "prevent_duplicate_instances": True,
+        "low_power_mode": "auto",  # "auto" (on battery or battery saver), "on", "off"
+        "lazy_offline_model": True,  # load the offline model on first use instead of at start-up
+    },
+    "assistant": {
+        "follow_up_listening": True,  # keep listening ~5 s after a spoken answer
+        "app_suggestions": True,  # dashboard chips that match the app in front
+    },
+    "dictation": {
+        "enabled": True,
+        "key_name": "Ctrl+Alt+Space",
+        "vk_code": 0x20,
+        "modifiers": ["ctrl", "alt"],
+    },
+    "productivity": {
+        "rewrite_hotkey_enabled": True,  # Ctrl+Alt+R opens the rewrite menu for the selected text
+        "region_hotkey_enabled": True,  # Ctrl+Alt+E: drag over an area of the screen to explain it
+        "clipboard_history": True,
+        "confirm_risky": True,
+        "confirm_actions": ["close_window"],
+        "notes_destination": "markdown",  # "markdown", "obsidian", "notion"
+        "notes_folder": "",
+        "obsidian_vault": "",
+        "obsidian_folder": "AURA",
+        "notion_page_id": "",
+        "calendar_enabled": False,
+        "calendar_source": "auto",  # "auto", "outlook", "google"
+        "meeting_cloud_summary": False,
+        "keep_meeting_audio": False,
+        "search_folders": [],
+        "daily_digest_time": "",  # e.g. "18:00" to save a digest note every evening
     },
     "privacy": {
-        "retain_transcripts": False,
-        "retain_audio": False,
+        "retain_transcripts": True,
+        "retain_audio": True,  # keep the last spoken answer in memory so Replay works
         "strict_zero_listen_idle": False,
     }
 }
@@ -81,8 +118,17 @@ class SettingsManager:
 
     def load(self):
         """Load settings from storage and merge with defaults."""
-        stored = self.storage.load()
+        stored = self.storage.load() or {}
         self._data = self._deep_merge(DEFAULT_SETTINGS, stored)
+
+        stored_version = stored.get("settings_version", 1) if isinstance(stored, dict) else 1
+        if not isinstance(stored_version, int) or stored_version < 2:
+            # Before v2 the "Save conversation transcripts" and "Keep audio" switches did nothing:
+            # history was always saved and the last answer was always kept for Replay, while the
+            # stored values read False. Keep what users actually had; the switches now work.
+            self.set("privacy.retain_transcripts", True, auto_save=False)
+            self.set("privacy.retain_audio", True, auto_save=False)
+            self.set("settings_version", SETTINGS_VERSION, auto_save=True)
         # Ensure audio token budget is never starved by legacy 60-token restriction
         curr_tokens = self.get("ai.max_output_tokens", 1000)
         if isinstance(curr_tokens, (int, float)) and curr_tokens < 800:
@@ -102,7 +148,8 @@ class SettingsManager:
             self.set("ai.model", DEFAULT_SETTINGS["ai"]["model"], auto_save=True)
 
     def _deep_merge(self, base: Dict[str, Any], update: Dict[str, Any]) -> Dict[str, Any]:
-        result = dict(base)
+        # Deep copy so later set() calls never write into DEFAULT_SETTINGS itself
+        result = copy.deepcopy(base)
         for k, v in update.items():
             if k in result and isinstance(result[k], dict) and isinstance(v, dict):
                 result[k] = self._deep_merge(result[k], v)
@@ -142,7 +189,7 @@ class SettingsManager:
         if auto_save:
             self.save()
 
-        for callback in self._listeners:
+        for callback in list(self._listeners):
             try:
                 callback(key_path, value)
             except Exception as e:
@@ -160,9 +207,9 @@ class SettingsManager:
 
     def reset_to_defaults(self):
         """Reset all configuration to factory defaults."""
-        self._data = dict(DEFAULT_SETTINGS)
+        self._data = copy.deepcopy(DEFAULT_SETTINGS)
         self.save()
-        for callback in self._listeners:
+        for callback in list(self._listeners):
             try:
                 callback("*", self._data)
             except Exception as e:

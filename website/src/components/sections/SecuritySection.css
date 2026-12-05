@@ -1,0 +1,234 @@
+.security__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(2rem, 5vw, 5rem);
+  align-items: center;
+}
+
+.security__copy {
+  display: grid;
+  gap: 1.2rem;
+  justify-items: start;
+}
+
+.security__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.3);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink-2);
+}
+
+.security__sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 0.4rem;
+  background: var(--line-strong);
+}
+
+.led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5f6d;
+  box-shadow: 0 0 10px #ff5f6d;
+  animation: ledBlink 2.4s ease-in-out infinite;
+}
+
+.led--green {
+  background: #3ddc97;
+  box-shadow: 0 0 10px #3ddc97;
+  animation-delay: -1.2s;
+}
+
+@keyframes ledBlink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.vault {
+  position: relative;
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 540px;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+}
+
+.vault::before {
+  content: '';
+  position: absolute;
+  inset: 20%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(61, 220, 151, 0.25), rgba(34, 211, 238, 0.08) 55%, transparent 70%);
+  filter: blur(24px);
+  animation: vaultBreath 5s ease-in-out infinite;
+}
+
+@keyframes vaultBreath {
+  50% {
+    opacity: 0.55;
+    transform: scale(1.12);
+  }
+}
+
+.vault__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.vault__ring {
+  transform-origin: 250px 250px;
+  animation: spin 40s linear infinite;
+}
+
+.vault__ring--1 {
+  animation-duration: 28s;
+  animation-direction: reverse;
+}
+
+.vault__ring--2 {
+  animation-duration: 22s;
+}
+
+.vault__ring--3 {
+  animation-duration: 16s;
+  animation-direction: reverse;
+}
+
+.vault__ring--4 {
+  animation-duration: 11s;
+}
+
+.vault__track {
+  fill: none;
+  stroke: rgba(196, 186, 255, 0.08);
+  stroke-width: 1;
+}
+
+.vault__dash {
+  fill: none;
+  stroke: url(#vaultGrad);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.45;
+  transition: opacity 0.4s, stroke-width 0.4s;
+}
+
+.vault__node {
+  fill: #22d3ee;
+  filter: drop-shadow(0 0 6px #22d3ee);
+}
+
+.vault__ring.is-hot .vault__dash {
+  opacity: 1;
+  stroke-width: 4;
+}
+
+.vault__ring.is-hot .vault__track {
+  stroke: rgba(34, 211, 238, 0.35);
+}
+
+.vault__core {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  width: 26%;
+  aspect-ratio: 1;
+  align-content: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #1c2342, #070914);
+  border: 1px solid rgba(61, 220, 151, 0.45);
+  box-shadow: 0 0 60px -10px rgba(61, 220, 151, 0.6), inset 0 0 30px rgba(34, 211, 238, 0.12);
+  color: #3ddc97;
+}
+
+.vault__core .mono {
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
+  color: var(--ink-2);
+}
+
+.security__badges {
+  margin-top: clamp(3rem, 6vw, 5rem);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.9rem;
+}
+
+.sbadge {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  padding: 1.3rem;
+  border-radius: var(--radius);
+  transition: transform 0.5s var(--ease-out);
+}
+
+.sbadge:hover {
+  transform: translateY(-6px);
+}
+
+.sbadge__icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(140deg, rgba(61, 220, 151, 0.2), rgba(34, 211, 238, 0.1));
+  border: 1px solid rgba(61, 220, 151, 0.35);
+  color: #3ddc97;
+  margin-bottom: 0.3rem;
+}
+
+.sbadge__mech {
+  font-size: 0.66rem;
+  color: var(--cyan);
+  letter-spacing: 0.05em;
+}
+
+.sbadge__title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.sbadge__sum {
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+@media (max-width: 1100px) {
+  .security__badges {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .security__grid {
+    grid-template-columns: 1fr;
+  }
+  .vault {
+    max-width: 420px;
+  }
+}
+
+@media (max-width: 560px) {
+  .security__badges {
+    grid-template-columns: 1fr;
+  }
+}

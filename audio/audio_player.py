@@ -99,9 +99,12 @@ class AudioPlayer:
         device_index: Optional[int] = None,
         playback_speed: float = 1.0,
         on_playback_started: Optional[Callable[[], None]] = None,
-        on_playback_finished: Optional[Callable[[], None]] = None
+        on_playback_finished: Optional[Callable[[], None]] = None,
+        retain_replay: bool = True,
     ):
         self.sample_rate = sample_rate
+        # "Keep audio" privacy switch: keep the last answer in memory for Replay (Ctrl+R)
+        self.retain_replay = bool(retain_replay)
         self.device_index = device_index
         self.playback_speed = max(0.5, min(2.0, float(playback_speed)))
         self._speed_modifier = StreamingSpeedModifier(sample_rate=self.sample_rate, speed=self.playback_speed)
@@ -253,9 +256,10 @@ class AudioPlayer:
         if not pcm_bytes:
             return
 
-        # Always archive raw 24kHz mono input for instant replay
-        with self._lock:
-            self._current_turn_audio.extend(pcm_bytes)
+        # Archive raw 24kHz mono input for instant replay, only while "Keep audio" is on
+        if self.retain_replay:
+            with self._lock:
+                self._current_turn_audio.extend(pcm_bytes)
 
         # Apply pitch-preserving speed modification if speed != 1.0
         if abs(self.playback_speed - 1.0) >= 0.02:
@@ -301,9 +305,9 @@ class AudioPlayer:
 
             self._expecting_more_chunks = False
             # Archive full turn audio for instant replay if present
-            if self._current_turn_audio:
+            if self._current_turn_audio and self.retain_replay:
                 self._last_turn_audio = bytearray(self._current_turn_audio)
-                self._current_turn_audio.clear()
+            self._current_turn_audio.clear()
 
             # Release buffer immediately for playback
             self._playback_ready = True
@@ -346,6 +350,15 @@ class AudioPlayer:
             self.playback_speed = max(0.5, min(2.0, float(speed)))
             self._speed_modifier.set_speed(self.playback_speed)
         logger.info("Audio player playback speed updated to: %.2fx", self.playback_speed)
+
+    def set_retain_replay(self, enabled: bool):
+        """Turn the "Keep audio" switch on or off. Off forgets the last answer at once."""
+        self.retain_replay = bool(enabled)
+        if not self.retain_replay:
+            with self._lock:
+                self._current_turn_audio.clear()
+                self._last_turn_audio.clear()
+            logger.info("AudioPlayer: answer audio is no longer kept for replay.")
 
     def has_replay_audio(self) -> bool:
         """Check if cached audio from the last response is available to replay."""

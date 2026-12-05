@@ -12,7 +12,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable
+from typing import List, Dict, Any, Optional, Callable, Tuple
 from settings.database import get_config_dir
 
 logger = logging.getLogger("AURA.History")
@@ -48,8 +48,12 @@ def _extract_turn_datetime_info(turn: Dict[str, Any]) -> tuple:
 class HistoryManager:
     """Manages persistent conversation history grouped by conversation/topic sessions."""
 
-    def __init__(self, file_path: Optional[Path] = None, max_entries: int = 500):
+    def __init__(self, file_path: Optional[Path] = None, max_entries: int = 500,
+                 retain_check: Optional[Callable[[], bool]] = None):
         self._use_global_memory = file_path is None
+        # Decides whether turns are written to disk and the memory index. The app's own
+        # instance follows Settings > Privacy > "Save conversation transcripts".
+        self._retain_check = retain_check
         self.file_path = file_path or get_history_file_path()
         self.max_entries = max_entries
         self._lock = threading.Lock()
@@ -87,8 +91,9 @@ class HistoryManager:
         temp_file = self.file_path.with_suffix(".tmp")
         try:
             self.file_path.parent.mkdir(parents=True, exist_ok=True)
+            saved = [e for e in self._entries if not e.get("session_only")]
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(self._entries, f, indent=2, ensure_ascii=False)
+                json.dump(saved, f, indent=2, ensure_ascii=False)
             temp_file.replace(self.file_path)
             return True
         except Exception as e:
@@ -124,6 +129,20 @@ class HistoryManager:
         """Convenience alias for recording conversation turn."""
         return self.add_entry(question=user_text, answer=assistant_text)
 
+    def _retain_transcripts(self) -> bool:
+        if self._retain_check is not None:
+            try:
+                return bool(self._retain_check())
+            except Exception:
+                return False
+        if not self._use_global_memory:
+            return True
+        try:
+            from settings.settings_manager import settings_manager
+            return bool(settings_manager.get("privacy.retain_transcripts", True))
+        except Exception:
+            return False
+
     def add_entry(self, question: str, answer: str) -> Optional[Dict[str, Any]]:
         """
         Record a completed conversation turn.
@@ -132,8 +151,8 @@ class HistoryManager:
         q = (question or "").strip()
         a = (answer or "").strip()
 
-        # If there is neither a question nor an answer, or only placeholder text, discard
-        if not a and not q:
+        # A turn with no answer (cancelled, failed or silent) is not worth keeping
+        if not a:
             return None
         if a in ("...", "Thinking...", "Listening..."):
             return None
@@ -145,6 +164,7 @@ class HistoryManager:
         if not q:
             q = "[Voice Query]"
 
+        retain = self._retain_transcripts()
         now = datetime.now()
         entry_id = str(uuid.uuid4())
 
@@ -164,6 +184,9 @@ class HistoryManager:
                 "question": q,
                 "answer": a
             }
+            if not retain:
+                # Shown in this session's dashboard only; never written to disk or the memory index
+                entry["session_only"] = True
 
             # Prevent duplicate identical consecutive entries
             if self._entries:
@@ -179,7 +202,13 @@ class HistoryManager:
             if len(self._entries) > self.max_entries:
                 self._entries = self._entries[:self.max_entries]
 
-            self._save_atomic()
+            if retain:
+                self._save_atomic()
+
+        if not retain:
+            logger.info("Transcript saving is off: turn kept for this session only.")
+            self._notify_listeners()
+            return entry
 
         logger.info("Recorded conversation history: Q='%s' | A='%s'", q[:40], a[:40])
         if self._use_global_memory:
@@ -322,39 +351,61 @@ class HistoryManager:
 
         return conv_list
 
+    def remove_entries(self, entry_id: Optional[str] = None, conversation_id: Optional[str] = None) -> List[Tuple[int, Dict[str, Any]]]:
+        """Remove one turn (entry_id) or a whole topic (conversation_id).
+
+        Returns what was removed, with each entry's old position, so restore_entries()
+        can put it back (the History window's Undo).
+        """
+        if not entry_id and not conversation_id:
+            return []
+        with self._lock:
+            removed: List[Tuple[int, Dict[str, Any]]] = []
+            kept: List[Dict[str, Any]] = []
+            for idx, e in enumerate(self._entries):
+                hit = (entry_id and e.get("id") == entry_id) or (
+                    conversation_id and e.get("conversation_id") == conversation_id
+                )
+                if hit:
+                    removed.append((idx, e))
+                else:
+                    kept.append(e)
+            if removed:
+                self._entries = kept
+                self._save_atomic()
+
+        if removed:
+            logger.info("Deleted %d history entr%s", len(removed), "y" if len(removed) == 1 else "ies")
+            self._notify_listeners()
+        return removed
+
+    def restore_entries(self, removed: List[Tuple[int, Dict[str, Any]]]) -> bool:
+        """Put back entries returned by remove_entries(), at their old positions."""
+        if not removed:
+            return False
+        with self._lock:
+            present = {e.get("id") for e in self._entries}
+            restored = 0
+            for idx, entry in sorted(removed, key=lambda pair: pair[0]):
+                if entry.get("id") in present:
+                    continue
+                self._entries.insert(min(idx, len(self._entries)), entry)
+                present.add(entry.get("id"))
+                restored += 1
+            if restored:
+                self._save_atomic()
+        if restored:
+            logger.info("Restored %d history entr%s", restored, "y" if restored == 1 else "ies")
+            self._notify_listeners()
+        return restored > 0
+
     def delete_entry(self, entry_id: str) -> bool:
         """Remove a specific turn entry by its unique ID."""
-        with self._lock:
-            initial_count = len(self._entries)
-            self._entries = [e for e in self._entries if e.get("id") != entry_id]
-            if len(self._entries) < initial_count:
-                self._save_atomic()
-                changed = True
-            else:
-                changed = False
-
-        if changed:
-            logger.info("Deleted history entry ID: %s", entry_id)
-            self._notify_listeners()
-            return True
-        return False
+        return bool(self.remove_entries(entry_id=entry_id))
 
     def delete_conversation(self, conversation_id: str) -> bool:
         """Remove all turns associated with a given conversation session."""
-        with self._lock:
-            initial_count = len(self._entries)
-            self._entries = [e for e in self._entries if e.get("conversation_id") != conversation_id]
-            if len(self._entries) < initial_count:
-                self._save_atomic()
-                changed = True
-            else:
-                changed = False
-
-        if changed:
-            logger.info("Deleted conversation ID: %s", conversation_id)
-            self._notify_listeners()
-            return True
-        return False
+        return bool(self.remove_entries(conversation_id=conversation_id))
 
     def rename_conversation(self, conversation_id: str, new_title: str) -> bool:
         """Rename a conversation topic session and persist atomically to disk."""

@@ -49,9 +49,12 @@ def get_macros_file_path() -> Path:
 class MacroManager:
     """Loads, stores, matches, and executes custom multi-step voice macros."""
 
+    MAX_NESTING = 3
+
     def __init__(self, file_path: Optional[Path] = None):
         self.file_path = Path(file_path) if file_path else get_macros_file_path()
         self._lock = threading.Lock()
+        self._running = threading.local()  # names of macros running on this thread, outermost first
         self._macros: Dict[str, Dict[str, Any]] = {}
         self.load()
 
@@ -108,35 +111,63 @@ class MacroManager:
                 return self._save_locked()
         return False
 
-    def match_macro(self, user_text: str) -> Optional[Dict[str, Any]]:
-        clean = re.sub(r"[.!?,]+$", "", (user_text or "").strip().lower())
-        explicit = re.match(r"^(?:run|start|trigger|execute)\s+(?:macro|routine)\s+(.+)$", clean)
-        target = explicit.group(1).strip() if explicit else clean
+    # Filler around a macro request: "hey aura, can you please start focus mode now".
+    _FILLER_PREFIX = re.compile(
+        r"^(?:(?:hey|hi|ok|okay)\s+)?(?:aura\s+)?(?:please\s+)?"
+        r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:please\s+)?"
+    )
+    _FILLER_SUFFIX = re.compile(r"\s+(?:please|now|for\s+me)$")
+    _RUN_VERB = re.compile(
+        r"^(?:run|start|trigger|execute|activate|begin|do|enable|turn\s+on|switch\s+to)\s+"
+        r"(?:the\s+|my\s+)?(?:(?:macro|routine)\s+)?"
+    )
 
+    def _candidates(self, user_text: str) -> List[str]:
+        """Ways the whole utterance can name a macro: as said, and without "run"/"macro" words."""
+        clean = re.sub(r"[^\w\s'-]+", " ", (user_text or "").lower())
+        clean = " ".join(clean.split())
+        clean = self._FILLER_PREFIX.sub("", clean, count=1).strip()
+        clean = self._FILLER_SUFFIX.sub("", clean).strip()
+        verbless = self._RUN_VERB.sub("", clean, count=1).strip()
+        return [c for c in dict.fromkeys([clean, verbless, re.sub(r"\s+(?:macro|routine)$", "", verbless)]) if c]
+
+    def match_macro(self, user_text: str) -> Optional[Dict[str, Any]]:
+        """Match only when the WHOLE utterance is a macro's name or trigger, so a sentence
+        that merely contains one ("I will end work early tomorrow") never runs it."""
+        candidates = self._candidates(user_text)
         with self._lock:
-            if target in self._macros:
-                return dict(self._macros[target])
+            for c in candidates:
+                if c in self._macros:
+                    return dict(self._macros[c])
             for macro in self._macros.values():
-                for trig in macro.get("triggers", []):
-                    t_clean = trig.strip().lower()
-                    if target == t_clean or (len(t_clean) >= 6 and t_clean in clean):
-                        return dict(macro)
+                triggers = {str(t).strip().lower() for t in macro.get("triggers", [])}
+                if triggers.intersection(candidates):
+                    return dict(macro)
         return None
 
     def run_macro_by_name(self, name: str, dispatcher: Any) -> Tuple[bool, str]:
         macro = self.match_macro(name)
         if not macro:
             return False, f"No custom macro found matching '{name}'."
+        # A macro step may run another macro. Refuse loops (a macro reaching itself) and deep chains.
+        running = self._running.__dict__.setdefault("names", [])
+        if macro["name"] in running or len(running) >= self.MAX_NESTING:
+            logger.warning("Macro '%s' blocked: chain %s would loop or nest too deep.", macro["name"], running)
+            return False, f"Macro '{macro['name']}' can't run itself or nest more than {self.MAX_NESTING} deep."
+        running.append(macro["name"])
         results: List[str] = []
-        for step in macro.get("steps", []):
-            tool = str(step.get("tool") or "").strip()
-            args = step.get("args") or {}
-            if not tool:
-                continue
-            out = dispatcher.execute_tool_call(tool, args)
-            msg = out.get("message") if isinstance(out, dict) else str(out)
-            if msg:
-                results.append(msg)
+        try:
+            for step in macro.get("steps", []):
+                tool = str(step.get("tool") or "").strip()
+                args = step.get("args") or {}
+                if not tool:
+                    continue
+                out = dispatcher.execute_tool_call(tool, args)
+                msg = out.get("message") if isinstance(out, dict) else str(out)
+                if msg:
+                    results.append(msg)
+        finally:
+            running.pop()
         if not results:
             return False, f"Macro '{macro['name']}' had no runnable steps."
         dispatcher._notify_action(f"Macro: {macro['name'].title()}")

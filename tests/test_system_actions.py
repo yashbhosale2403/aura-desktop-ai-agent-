@@ -3,6 +3,7 @@ Unit & Integration Tests for Agentic System Actions, Offline LLM Intelligence,
 STT Homophone Correction, and Cloud Tool Calling.
 """
 
+import re
 import pytest
 from unittest.mock import patch
 from pathlib import Path
@@ -21,8 +22,13 @@ def test_offline_llm_general_knowledge_and_conversation():
     assert any(k in r_sci.lower() for k in ("plant", "light", "energy", "chlorophyll")), f"Got: {r_sci}"
 
     r_meet = local_engine.generate_response("Nice to meet you.")
-    assert any(k in r_meet.lower() for k in ("meet", "pleasure", "nice")), f"Got: {r_meet}"
+    # The real model samples at temperature 0.2, so the wording varies between runs
+    # ("Nice to meet you too!" / "Hello! How can I assist you today?" / "You too! How can I
+    # assist you today?"); any friendly reply is right.
+    assert re.search(r"\b(meet|pleasure|nice|glad|hello|hi|hey|welcome|you too|assist|help)\b",
+                     r_meet.lower()), f"Got: {r_meet}"
     assert "offline engine received" not in r_meet.lower()
+    assert "i heard you say" not in r_meet.lower()
 
 
 def test_local_engine_llm_eviction():
@@ -164,8 +170,18 @@ def test_piper_neural_tts_and_clipboard_and_screen_vision():
     assert get_key_name(0x6A) == "Num *"
 
 
-def test_voice_and_cloud_timers():
-    """Verify voice/text timer parsing, Cloud set_timer tool declaration, and handler invocation."""
+def test_voice_and_cloud_timers(tmp_path, monkeypatch):
+    """Verify voice/text timer parsing, Cloud set_timer tool declaration, and handler invocation.
+    "Remind me in 10 seconds…" is a saved reminder now (it survives a restart), not a countdown."""
+    import productivity.hub as hub_mod
+    import productivity.tasks as tasks_mod
+    from productivity.hub import NullUI, ProductivityHub, set_hub
+    from productivity.tasks import TaskStore
+    store = TaskStore(tmp_path / "tasks.json")
+    monkeypatch.setattr(tasks_mod, "task_store", store)
+    monkeypatch.setattr(hub_mod, "task_store", store)
+    previous_hub = hub_mod._hub
+    set_hub(ProductivityHub(ui=NullUI()))
     cfg = build_live_config()
     names = [fn.name for fn in cfg.tools[0].function_declarations]
     assert "set_timer" in names
@@ -179,14 +195,15 @@ def test_voice_and_cloud_timers():
         assert scheduled[0][0] == 300.0
 
         r2 = action_dispatcher.parse_and_execute("Remind me in 10 seconds to check build")
-        assert r2 is not None and "10 second" in r2.lower()
-        assert scheduled[1][0] == 10.0
-        assert "check build" in scheduled[1][1].lower()
+        assert r2 is not None and "check build in 10 seconds" in r2.lower()  # survives the clock ticking over
+        assert [r["text"] for r in store.list_reminders()] == ["check build"]
+        assert len(scheduled) == 1
 
         res_tool = action_dispatcher.execute_tool_call("set_timer", {"duration_seconds": 45, "label": "Tea break"})
         assert res_tool["success"] is True
-        assert scheduled[2] == (45.0, "Tea break")
+        assert scheduled[1] == (45.0, "Tea break")
     finally:
+        set_hub(previous_hub)
         action_dispatcher._timer_handler = None
 
 
@@ -474,6 +491,11 @@ def test_offline_gpu_tool_calling_vision_and_eviction(monkeypatch):
         "replace_selection",
         "save_note",
         "run_macro",
+        # productivity tools (productivity/intents.py)
+        "add_reminder", "add_todo", "list_tasks", "complete_todo", "paste_from_clipboard_history",
+        "window_layout", "search_file_contents", "set_answer_length", "save_answer_to_notes", "daily_digest",
+        "calendar", "meeting_notes", "rewrite_selection", "forget_memory", "undo_last_action",
+        "confirm_pending_action",
     }
     assert expected_tools == schema_names
     web_schemas = action_dispatcher.get_openai_tool_schemas(include_web=True)
@@ -686,20 +708,34 @@ def test_phase1_phase2_phase3_optimizations(tmp_path):
     assert eng._vision_model is None
 
     # 6. read_document (.txt + .docx) & copy_to_clipboard
-    txt_file = tmp_path / "alpha_report.txt"
+    # Files only open from the user's Downloads/Documents/Desktop, so use a fake home's Documents.
+    fake_home = tmp_path / "home"
+    docs_dir = fake_home / "Documents"
+    docs_dir.mkdir(parents=True)
+    txt_file = docs_dir / "alpha_report.txt"
     txt_file.write_text("Project AURA status is green.", encoding="utf-8")
-    ok_txt, content_txt = action_dispatcher.read_document(str(txt_file))
-    assert ok_txt is True and "Project AURA status is green" in content_txt
-
-    docx_file = tmp_path / "sample.docx"
+    docx_file = docs_dir / "sample.docx"
     with zipfile.ZipFile(str(docx_file), "w") as zf:
         zf.writestr(
             "word/document.xml",
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             "<w:body><w:p><w:r><w:t>Hello from DOCX paragraph.</w:t></w:r></w:p></w:body></w:document>",
         )
-    ok_docx, content_docx = action_dispatcher.read_document(str(docx_file))
-    assert ok_docx is True and "Hello from DOCX paragraph." in content_docx
+    outside_file = tmp_path / "outside_secret.txt"
+    outside_file.write_text("should not be read", encoding="utf-8")
+
+    with patch.object(Path, "home", return_value=fake_home), patch.dict("os.environ", {}, clear=False) as env:
+        for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+            env.pop(var, None)
+        ok_txt, content_txt = action_dispatcher.read_document(str(txt_file))
+        assert ok_txt is True and "Project AURA status is green" in content_txt
+
+        ok_docx, content_docx = action_dispatcher.read_document(str(docx_file))
+        assert ok_docx is True and "Hello from DOCX paragraph." in content_docx
+
+        # A full path outside those folders is refused, not read
+        ok_out, msg_out = action_dispatcher.read_document(str(outside_file))
+        assert ok_out is False and "should not be read" not in msg_out
 
     with patch.object(SystemActionDispatcher, "set_clipboard_text_raw", return_value=True) as mock_set_cb:
         ok_cp, msg_cp = action_dispatcher.copy_to_clipboard("Test clipboard copy")
@@ -769,7 +805,11 @@ def test_all_seven_aura_upgrades(tmp_path):
          patch("ctypes.windll.user32.PostMessageW", return_value=1) as mock_pm:
         assert "Maximized 'Notepad'" in action_dispatcher.parse_and_execute("maximize active window")
         assert "Minimized 'Notepad'" in action_dispatcher.parse_and_execute("minimize active window")
-        assert "Closed 'Notepad'" in action_dispatcher.parse_and_execute("close active window")
+        from productivity.undo import confirmation_gate
+        assert action_dispatcher.parse_and_execute("close active window").startswith("Close “Notepad”?")
+        mock_pm.assert_not_called()  # nothing closes before a yes
+        ok_close, msg_close = confirmation_gate.confirm()
+        assert ok_close is True and "Closed 'Notepad'" in msg_close
         assert mock_sw.call_count == 2
         mock_pm.assert_called_once()
 

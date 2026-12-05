@@ -30,9 +30,18 @@ from ui.tray_manager import TrayManager
 from ui.tray_quick_panel import TrayQuickPanel
 from ui.status_indicator import FloatingStatusIndicator
 from ui.spotlight_window import SpotlightOverlay
+from ui.welcome_dialog import WelcomeDialog, welcome_needed, mark_welcome_done, WELCOME_DONE_KEY
 from audio.wake_word import WakeWordDetector
 
 logger = logging.getLogger("AURA.Application")
+
+
+LAZY_PREWARM_DELAY_MS = 20_000  # "load the offline model on first use": warm it up once the window is up
+
+
+def _offline_engine_wanted() -> bool:
+    """Offline and Hybrid both answer on this PC, so both keep the offline models loaded."""
+    return settings_manager.get("ai.engine_mode", "cloud") in ("local", "hybrid")
 
 
 class PTTApplication(QObject):
@@ -44,6 +53,7 @@ class PTTApplication(QObject):
     question_signal = Signal(str)
     answer_signal = Signal(str)
     answer_stream_signal = Signal(str)
+    answer_source_signal = Signal(str, str)  # Hybrid: where the answer came from, and why
     action_toast_signal = Signal(str)
     task_progress_signal = Signal(int, str, bool)
     timer_request_signal = Signal(float, str)
@@ -75,7 +85,9 @@ class PTTApplication(QObject):
                     sys.exit(0)
                 else:
                     logger.warning("Mutex owned by unresponsive process. Performing ghost cleanup.")
-                    SingleInstanceGuard.cleanup_ghost_instances()
+                    if SingleInstanceGuard.cleanup_ghost_instances():
+                        logger.info("Existing AURA instance answered after starting up. Exiting.")
+                        sys.exit(0)
                     self.guard.release()
                     if self.guard.is_already_running():
                         logger.error("Could not acquire mutex after ghost cleanup.")
@@ -100,10 +112,15 @@ class PTTApplication(QObject):
             gain=gain,
             noise_gate_enabled=gate_en,
             noise_gate_threshold_db=gate_db,
-            pre_roll_ms=preroll_ms
+            pre_roll_ms=preroll_ms,
+            strict_privacy_mode=bool(settings_manager.get("privacy.strict_zero_listen_idle", False)),
         )
         speed = float(settings_manager.get("audio.playback_speed", 1.0))
-        self.audio_player = AudioPlayer(device_index=out_idx, playback_speed=speed)
+        self.audio_player = AudioPlayer(
+            device_index=out_idx,
+            playback_speed=speed,
+            retain_replay=bool(settings_manager.get("privacy.retain_audio", True)),
+        )
         chimes_en = settings_manager.get("audio.chimes_enabled", True)
         chimes_vol = float(settings_manager.get("audio.chimes_volume", 0.6))
         chimes_style = settings_manager.get("audio.chime_style", "subtle_beep")
@@ -121,7 +138,7 @@ class PTTApplication(QObject):
         self.response_controller = ResponseController(
             audio_player=self.audio_player,
             on_question_transcribed=self._on_question_transcribed,
-            on_answer_transcribed=self._on_answer_transcribed,
+            on_answer_transcribed=self._on_cloud_answer_transcribed,
             on_turn_recorded=self._on_turn_recorded,
             on_response_started=self._on_response_started
         )
@@ -143,6 +160,7 @@ class PTTApplication(QObject):
             on_answer_streaming=self._on_answer_streaming,
         )
         self.response_controller.on_turn_finished = self.controller.on_turn_completed
+        self.controller.on_answer_source = self.answer_source_signal.emit
         _prog(76, "Registering global shortcuts & wake-word monitor...")
 
         # 5. Keyboard System
@@ -172,6 +190,14 @@ class PTTApplication(QObject):
         # Connect signals
         self._wire_signals()
 
+        # Productivity features (reminders, voice typing, rewrite, explain-an-area, palette...)
+        self.productivity = None
+        try:
+            from app.productivity_wiring import ProductivityWiring
+            self.productivity = ProductivityWiring(self)
+        except Exception as e:
+            logger.error("Productivity features unavailable: %s", e)
+
         # Connect lifecycle sleep/wake recovery
         self.power_listener = PowerNotificationListener(
             on_sleep=self._on_system_sleep,
@@ -185,6 +211,7 @@ class PTTApplication(QObject):
         self.question_signal.connect(self.main_window.set_question_text)
         self.answer_signal.connect(self.main_window.set_answer_text)
         self.answer_stream_signal.connect(self.main_window.stream_answer_text)
+        self.answer_source_signal.connect(self.main_window.set_answer_source)
         self.action_toast_signal.connect(self.main_window.show_action_toast)
         self.task_progress_signal.connect(self.main_window.show_task_progress)
         self.timer_request_signal.connect(self._schedule_qt_timer)
@@ -208,7 +235,7 @@ class PTTApplication(QObject):
         self.main_window.open_settings_requested.connect(self.show_settings)
         self.main_window.emergency_stop_requested.connect(self.controller.emergency_stop)
         self.main_window.voice_changed_requested.connect(self._on_voice_changed)
-        self.main_window.replay_answer_requested.connect(self.controller.replay_last_response)
+        # Replay: MainWindow._on_replay_clicked calls the controller itself (connecting here played it twice)
         self.main_window.minimized_to_tray_signal.connect(self._on_window_minimized_to_tray)
         self.main_window.engine_mode_changed.connect(self._on_engine_mode_changed)
         self.main_window.text_query_submitted.connect(self.controller.submit_text_query)
@@ -250,32 +277,47 @@ class PTTApplication(QObject):
         _prog(88, "Starting microphone & speaker streams...")
         # Start audio streams (Output player + warm idle input stream for zero-latency pre-roll)
         self.audio_player.start()
-        self.microphone.start()
+        if not self.microphone.strict_privacy_mode:
+            self.microphone.start()  # in strict mode it opens only while a turn is recorded
 
         _prog(94, "Connecting AI engine & global hotkeys...")
         # Start AI session based on engine mode
         engine_mode = settings_manager.get("ai.engine_mode", "cloud")
-        if engine_mode == "local":
+        if engine_mode == "hybrid":
+            # Both engines: the offline one warms up, the cloud connects if there is a key
+            logger.info("Hybrid engine mode active.")
+            self.controller._set_state(AssistantState.IDLE, "Ready")
+            self._startup_prewarm()
+            if self.cred_manager.is_api_key_configured():
+                self.session_manager.start()
+        elif engine_mode == "local":
             logger.info("Local engine mode active. Skipping cloud session initialization.")
             self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
-            try:
-                from ai.local_engine import local_engine
-                local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
-                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
-                )
-            except Exception as e:
-                logger.debug("Pre-warm skip: %s", e)
+            self._startup_prewarm()
         elif self.cred_manager.is_api_key_configured():
             self.session_manager.start()
+        elif welcome_needed(self.cred_manager):
+            # First run: offer offline or a key instead of greeting a new user with a red error
+            self.controller._set_state(AssistantState.IDLE, "Ready")
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(400, self.show_welcome)
         else:
             self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
+        self._applied_ai_signature = self._ai_signature()  # later settings changes compare to this
+        if not settings_manager.get(WELCOME_DONE_KEY, False) and not welcome_needed(self.cred_manager):
+            mark_welcome_done()  # people who already chose a mode never see the welcome later
 
         # Start global keyboard listener, watchdog, and opt-in wake word detector
         self.shortcut_manager.start()
         self.watchdog.start()
-        if hasattr(self, "wake_detector") and self.wake_detector:
-            self.wake_detector.set_enabled(bool(settings_manager.get("ai.wake_word_enabled", False)))
+        self._apply_wake_word()
+        if self.productivity is not None:
+            self.productivity.start()
+        # The dashboard's quick toggles save straight to settings; apply them live too
+        self._local_part_values = {k: settings_manager.get(k) for k in self._LOCAL_LOADERS}
+        if settings_manager.get("interaction_mode") == "toggle":
+            self._apply_interaction_mode("toggle")  # fix a value older builds saved
+        settings_manager.add_listener(self._on_live_setting_changed)
 
         # Show tray icon
         self.tray_manager.show()
@@ -340,6 +382,99 @@ class PTTApplication(QObject):
                     pass
         except Exception as e:
             logger.error("Error processing IPC message: %s", e)
+
+    def _wake_word_allowed(self) -> bool:
+        """'Hey AURA' needs the microphone open between turns, which strict privacy forbids."""
+        return (bool(settings_manager.get("ai.wake_word_enabled", False))
+                and not bool(settings_manager.get("privacy.strict_zero_listen_idle", False)))
+
+    def _apply_wake_word(self):
+        if getattr(self, "wake_detector", None):
+            try:
+                self.wake_detector.set_enabled(self._wake_word_allowed())
+            except Exception as e:
+                logger.debug("Wake word toggle not applied: %s", e)
+
+    def _on_live_setting_changed(self, key: str, value):
+        try:
+            if key == "privacy.strict_zero_listen_idle" and getattr(self, "microphone", None):
+                self.microphone.set_strict_privacy_mode(bool(value))
+            elif key == "privacy.retain_audio" and getattr(self, "audio_player", None):
+                self.audio_player.set_retain_replay(bool(value))
+        except Exception as e:
+            logger.warning("Privacy setting %s not applied: %s", key, e)
+        if key in ("ai.wake_word_enabled", "privacy.strict_zero_listen_idle"):
+            self._apply_wake_word()
+        elif key == "interaction_mode":
+            self._apply_interaction_mode(value)
+        elif key in self._LOCAL_LOADERS:
+            self._reload_local_part(key, value)
+        elif key in ("ai.answer_length", "ai.short_answer_strict"):
+            self._schedule_answer_length_apply()
+
+    def _schedule_answer_length_apply(self, delay_ms: int = 1200):
+        """Brief / Normal / Detailed: offline answers use it at once; the cloud session is told on
+        its next connect, so reconnect it once nothing is being said (never mid-answer)."""
+        from PySide6.QtCore import QTimer
+        timer = getattr(self, "_length_timer", None)
+        if timer is None:
+            timer = self._length_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._apply_answer_length)
+        timer.start(delay_ms)
+
+    def _apply_answer_length(self):
+        if settings_manager.get("ai.engine_mode", "cloud") not in ("cloud", "hybrid"):
+            return
+        if not getattr(self, "session_manager", None) or not self.cred_manager.is_api_key_configured():
+            return
+        if getattr(self.controller, "current_state", AssistantState.IDLE) != AssistantState.IDLE:
+            self._schedule_answer_length_apply(3000)
+            return
+        self.session_manager.reconnect()
+        self._applied_ai_signature = self._ai_signature()
+
+    # Offline parts that load again when their setting changes (one place for
+    # the dashboard, Settings and the tray, so nothing loads twice)
+    _LOCAL_LOADERS = {
+        "ai.local_llm_size": "load_llm",
+        "ai.local_whisper_model": "load_model",
+        "ai.local_voice": "load_tts",
+    }
+
+    def _apply_interaction_mode(self, value):
+        mode = "toggle_to_talk" if value in ("toggle", "toggle_to_talk") else "push_to_talk"
+        if value != mode:
+            settings_manager.set("interaction_mode", mode)  # older builds saved "toggle"
+        try:
+            self.shortcut_manager._mode = mode
+        except Exception as e:
+            logger.debug("Talk mode not applied: %s", e)
+        mw = getattr(self, "main_window", None)
+        if mw is not None and hasattr(mw, "_update_shortcut_badge"):
+            try:
+                mw._update_shortcut_badge()
+            except RuntimeError:
+                pass
+
+    def _reload_local_part(self, key: str, value):
+        last = getattr(self, "_local_part_values", None)
+        if last is None:
+            last = self._local_part_values = {}
+        if last.get(key, object()) == value:
+            return
+        last[key] = value
+        if not _offline_engine_wanted():
+            return  # loads on its own the next time Offline or Hybrid is used
+        try:
+            import threading
+            from ai.local_engine import local_engine
+            threading.Thread(
+                target=getattr(local_engine, self._LOCAL_LOADERS[key]),
+                name=f"aura-{self._LOCAL_LOADERS[key]}", daemon=True,
+            ).start()
+        except Exception as e:
+            logger.debug("Offline reload skipped: %s", e)
 
     def _on_window_minimized_to_tray(self):
         """Show helpful hint once per session when user minimizes window to tray."""
@@ -415,6 +550,7 @@ class PTTApplication(QObject):
                 parent=None
             )
             self.settings_dialog.settings_applied.connect(self._on_settings_applied)
+            self.settings_dialog.api_key_changed.connect(self._on_api_key_changed)
 
         self.settings_dialog.center_on_screen()
         self.settings_dialog.show()
@@ -422,6 +558,37 @@ class PTTApplication(QObject):
             self.settings_dialog.showNormal()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
+
+    def show_welcome(self):
+        """First-run choice: offline (no key) or a Gemini key, then a quick mic check."""
+        existing = getattr(self, "welcome_dialog", None)
+        if existing is not None and existing.isVisible():
+            existing.raise_()
+            existing.activateWindow()
+            return
+        parent = self.main_window if (getattr(self, "main_window", None) and self.main_window.isVisible()) else None
+        self.welcome_dialog = WelcomeDialog(self.cred_manager, microphone=self.microphone, parent=parent)
+        self.welcome_dialog.mode_chosen.connect(self._on_welcome_mode_chosen)
+        self.welcome_dialog.finished.connect(self._on_welcome_finished)
+        self.welcome_dialog.show()
+        self.welcome_dialog.raise_()
+        self.welcome_dialog.activateWindow()
+
+    def _on_welcome_mode_chosen(self, mode: str):
+        # Same path as the dashboard's Offline/Cloud switch (the key is already saved for "cloud")
+        self._on_engine_mode_changed("local" if mode == "local" else "cloud")
+        if self.settings_dialog is not None and hasattr(self.settings_dialog, "refresh_from_settings"):
+            self.settings_dialog.refresh_from_settings()
+
+    def _on_welcome_finished(self, _result: int):
+        dlg = getattr(self, "welcome_dialog", None)
+        if dlg is not None and dlg.chosen_mode is None:
+            # Closed with "Decide later": say plainly what is missing, as before
+            if settings_manager.get("ai.engine_mode", "cloud") == "cloud" and not self.cred_manager.is_api_key_configured():
+                self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
+        self.welcome_dialog = None
+        if dlg is not None:
+            dlg.deleteLater()
 
     def show_history(self):
         if not self.history_dialog:
@@ -457,6 +624,8 @@ class PTTApplication(QObject):
             if current_q and current_q not in ("Hold your shortcut button and ask a question...", "Listening..."):
                 question = current_q
         self.history_manager.add_entry(question=question, answer=answer)
+        if getattr(self, "productivity", None) is not None:
+            self.productivity.hub.remember_turn(question, answer)
 
     def _on_response_started(self):
         """Called as soon as Gemini begins delivering the answer."""
@@ -500,12 +669,17 @@ class PTTApplication(QObject):
             preroll_ms = int(settings_manager.get("audio.pre_roll_ms", 180))
             if hasattr(self.microphone, "stream_buffer"):
                 self.microphone.stream_buffer.set_pre_roll_ms(preroll_ms)
+            if hasattr(self.microphone, "set_strict_privacy_mode"):
+                self.microphone.set_strict_privacy_mode(
+                    bool(settings_manager.get("privacy.strict_zero_listen_idle", False)))
 
         # 4. Audio Output (Speaker hardware & playback speed)
         out_dev = settings_manager.get("audio.output_device_index", None)
         if hasattr(self, "audio_player") and self.audio_player:
             self.audio_player.set_device(out_dev)
             self.audio_player.set_playback_speed(float(settings_manager.get("audio.playback_speed", 1.0)))
+            if hasattr(self.audio_player, "set_retain_replay"):
+                self.audio_player.set_retain_replay(bool(settings_manager.get("privacy.retain_audio", True)))
 
         # 5. Acoustic Sound Feedback & Earcons
         if hasattr(self, "chime_player") and self.chime_player:
@@ -516,56 +690,113 @@ class PTTApplication(QObject):
             self.chime_player.set_startup_sound_enabled(settings_manager.get("audio.startup_sound_enabled", True))
 
         # 6. AI Engine Architecture (Cloud vs Local On-Device)
+        # Settings now apply on every change, so only restart the AI when something it
+        # uses changed: a speed or chime tweak must not cut off an answer mid-sentence.
         engine_mode = settings_manager.get("ai.engine_mode", "cloud")
-        if engine_mode == "cloud":
-            if self.cred_manager.is_api_key_configured():
-                self.session_manager.reconnect()
+        signature = self._ai_signature()
+        if signature != getattr(self, "_applied_ai_signature", None):
+            previous = getattr(self, "_applied_ai_signature", None)
+            self._applied_ai_signature = signature
+            if engine_mode == "hybrid":
+                if previous is None or previous[0] != "hybrid":
+                    self._prewarm_offline_engine()
+                if self.cred_manager.is_api_key_configured():
+                    self.session_manager.reconnect()
+                else:
+                    self.session_manager.stop()  # no key: everything is answered on this PC
+                if getattr(self.controller, "current_state", None) in (AssistantState.ERROR, AssistantState.RECONNECTING):
+                    self.controller._set_state(AssistantState.IDLE, "Ready")
+            elif engine_mode == "cloud":
+                if previous is not None and previous[0] in ("local", "hybrid"):
+                    try:
+                        from ai.local_engine import local_engine
+                        local_engine.unload_model()  # give the offline model's memory back
+                    except Exception as e:
+                        logger.debug("Offline unload note: %s", e)
+                if self.cred_manager.is_api_key_configured():
+                    self.session_manager.reconnect()
+                    if getattr(self.controller, "current_state", None) == AssistantState.ERROR:
+                        self.controller._set_state(AssistantState.IDLE, "Ready")
+                else:
+                    self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
             else:
-                self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
-        else:
-            self.session_manager.stop()
-            self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
-            try:
-                from ai.local_engine import local_engine
-                local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
-                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
-                )
-            except Exception as e:
-                logger.debug("Pre-warm note: %s", e)
+                self.session_manager.stop()
+                self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
+                try:
+                    from ai.local_engine import local_engine
+                    local_engine.prewarm_async(
+                        is_still_local_fn=_offline_engine_wanted,
+                        on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
+                    )
+                except Exception as e:
+                    logger.debug("Pre-warm note: %s", e)
 
         if hasattr(self, "main_window") and self.main_window:
             self.main_window.refresh_engine_mode_ui()
             self.main_window.refresh_voice_selection()
         if hasattr(self, "tray_quick_panel") and self.tray_quick_panel:
             self.tray_quick_panel.refresh_engine_mode()
-        if hasattr(self, "wake_detector") and self.wake_detector:
-            self.wake_detector.set_enabled(bool(settings_manager.get("ai.wake_word_enabled", False)))
+        self._apply_wake_word()
 
         logger.info("All settings applied successfully and live hardware reconfigured.")
+
+    def _ai_signature(self):
+        """What the running AI session depends on; a change means reconnect or switch engine."""
+        try:
+            has_key = bool(self.cred_manager.is_api_key_configured())
+        except Exception:
+            has_key = False
+        return (
+            settings_manager.get("ai.engine_mode", "cloud"),
+            settings_manager.get("ai.model", None),
+            settings_manager.get("ai.voice", None),
+            settings_manager.get("ai.language", None),
+            settings_manager.get("ai.answer_length", ""),
+            has_key,
+            getattr(self, "_key_generation", 0),
+        )
+
+    def _on_api_key_changed(self):
+        """A key was saved or removed in Settings: reconnect with it (or report it missing)."""
+        self._key_generation = getattr(self, "_key_generation", 0) + 1
+        self._on_settings_applied()
 
     def _on_engine_mode_changed(self, mode: str):
         """Handle live engine mode toggle from the home screen segmented button."""
         logger.info("Engine mode toggled from home screen segmented switch to: %s", mode)
-        if mode == "local":
+        if mode == "hybrid":
+            if hasattr(self, "main_window") and self.main_window:
+                self.main_window.hide_task_progress()
+            if not self.cred_manager.is_api_key_configured():
+                logger.warning("Switch to Hybrid requested, but API Key is missing. Opening settings.")
+                self.show_settings()
+                self.main_window.set_engine_mode(settings_manager.get("ai.engine_mode", "local"))
+                self.main_window.show_action_toast("Hybrid needs a Gemini key for its cloud half. Add one in Settings.")
+                return
+            settings_manager.set("ai.engine_mode", "hybrid")
+            settings_manager.save()
+            self._prewarm_offline_engine()
+            self.session_manager.reconnect()
+            self.controller._set_state(AssistantState.IDLE, "Ready")
+            if self.chime_player:
+                self.chime_player.play_answer_ready()
+            self.main_window.refresh_engine_mode_ui()
+            self.main_window.update_state(AssistantState.IDLE, "Ready")
+            self.tray_quick_panel.refresh_engine_mode()
+            self._applied_ai_signature = self._ai_signature()
+        elif mode == "local":
             settings_manager.set("ai.engine_mode", "local")
             settings_manager.save()
             # Stop Gemini cloud WebSocket session to cease network activity
             self.session_manager.stop()
             self.controller._set_state(AssistantState.IDLE, "Ready (Local)")
-            try:
-                from ai.local_engine import local_engine
-                local_engine.prewarm_async(
-                    is_still_local_fn=lambda: settings_manager.get("ai.engine_mode", "cloud") == "local",
-                    on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
-                )
-            except Exception as e:
-                logger.debug("Pre-warm note: %s", e)
+            self._prewarm_offline_engine()
             if self.chime_player:
                 self.chime_player.play_answer_ready()
             self.main_window.refresh_engine_mode_ui()
             self.main_window.update_state(AssistantState.IDLE, "Ready (Local)")
             self.tray_quick_panel.refresh_engine_mode()
+            self._applied_ai_signature = self._ai_signature()
         else:
             # Cloud mode (API Key)
             if hasattr(self, "main_window") and self.main_window:
@@ -574,7 +805,7 @@ class PTTApplication(QObject):
                 logger.warning("Switch to Cloud requested, but API Key is missing. Opening settings.")
                 self.controller._set_state(AssistantState.ERROR, "API Key Missing. Open Settings.")
                 self.show_settings()
-                self.main_window.set_engine_mode("local")
+                self.main_window.set_engine_mode(settings_manager.get("ai.engine_mode", "local"))
                 return
 
             settings_manager.set("ai.engine_mode", "cloud")
@@ -595,6 +826,7 @@ class PTTApplication(QObject):
             self.main_window.refresh_engine_mode_ui()
             self.main_window.update_state(AssistantState.IDLE, "Ready")
             self.tray_quick_panel.refresh_engine_mode()
+            self._applied_ai_signature = self._ai_signature()
 
     def _on_state_changed(self, state: AssistantState, message: str):
         self.state_signal.emit(state.value, message)
@@ -610,6 +842,45 @@ class PTTApplication(QObject):
         self.tray_quick_panel.set_answer_text(text)
         if hasattr(self, "spotlight_overlay") and self.spotlight_overlay:
             self.spotlight_overlay.set_final_answer(text)
+
+    def _on_cloud_answer_transcribed(self, text: str):
+        """Answer text from the cloud. In Hybrid it also tells the controller the cloud replied."""
+        controller = getattr(self, "controller", None)
+        if controller is not None and hasattr(controller, "note_cloud_answer_text"):
+            try:
+                controller.note_cloud_answer_text(text)
+            except Exception as e:
+                logger.debug("Hybrid reply note failed: %s", e)
+        self._on_answer_transcribed(text)
+
+    def _startup_prewarm(self):
+        """Faster start: with "load the offline model on first use" on (the default), the model
+        warms up a little after the window is ready instead of during start-up, and not at all
+        while saving battery (it then loads the first time it's needed)."""
+        if not settings_manager.get("system.lazy_offline_model", True):
+            self._prewarm_offline_engine()
+            return
+        try:
+            from productivity.power import low_power_wanted
+            if low_power_wanted():
+                logger.info("Low power: the offline model will load on first use.")
+                return
+        except Exception:
+            pass
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(LAZY_PREWARM_DELAY_MS,
+                          lambda: _offline_engine_wanted() and self._prewarm_offline_engine())
+
+    def _prewarm_offline_engine(self):
+        """Load the offline models in the background (Offline and Hybrid modes)."""
+        try:
+            from ai.local_engine import local_engine
+            local_engine.prewarm_async(
+                is_still_local_fn=_offline_engine_wanted,
+                on_progress=lambda pct, msg: self.task_progress_signal.emit(pct, msg, True),
+            )
+        except Exception as e:
+            logger.debug("Pre-warm note: %s", e)
 
     def _on_answer_streaming(self, partial_text: str):
         self.answer_stream_signal.emit(partial_text)
@@ -685,7 +956,7 @@ class PTTApplication(QObject):
                 pass
         if hasattr(self, "tray_manager") and self.tray_manager:
             try:
-                self.tray_manager.show_message("AURA Reminder", f"Time is up: {clean_label}")
+                self.tray_manager.show_message("AURA Reminder", f"Time is up: {clean_label}", essential=True)
             except Exception:
                 pass
         if hasattr(self, "main_window") and self.main_window:
@@ -703,6 +974,19 @@ class PTTApplication(QObject):
         self.tray_manager.update_state(state_str, message)
         self.tray_quick_panel.update_state(state, message)
         self.floating_indicator.set_state(state_str, message)
+        # Errors are already shown in the window; raise a desktop notification only when it is hidden
+        # (at most once every 2 minutes per message, so a reconnect loop can't spam balloons).
+        if state == AssistantState.ERROR and not self.main_window.isVisible():
+            import time as _time
+            text = message or "Something went wrong."
+            last_text, last_at = getattr(self, "_last_error_balloon", ("", 0.0))
+            if text != last_text or _time.monotonic() - last_at > 120:
+                try:
+                    from PySide6.QtWidgets import QSystemTrayIcon
+                    if self.tray_manager.show_message("AURA problem", text, QSystemTrayIcon.Warning, 5000):
+                        self._last_error_balloon = (text, _time.monotonic())
+                except Exception:
+                    pass
 
     @Slot(float, bool)
     def _handle_mic_level_signal(self, dbfs: float, is_clipping: bool):
@@ -720,9 +1004,13 @@ class PTTApplication(QObject):
         """Reinitialize hardware after system resume."""
         logger.info("System wake detected. Reinitializing hardware...")
         self.audio_player.start()
+        # Sleep closed the microphone; reopen it unless strict privacy keeps it closed when idle
+        if not self.microphone.strict_privacy_mode:
+            self.microphone.start()
         self.shortcut_manager.reload_from_settings()
         self.watchdog.restart_hook()
-        self.session_manager.start()
+        if settings_manager.get("ai.engine_mode", "cloud") in ("cloud", "hybrid") and self.cred_manager.is_api_key_configured():
+            self.session_manager.start()
 
     def shutdown(self):
         """Clean teardown of all system hooks, audio streams, and background threads."""
@@ -786,6 +1074,11 @@ class PTTApplication(QObject):
                     pass
             if hasattr(self, "_active_timers"):
                 self._active_timers.clear()
+            if getattr(self, "productivity", None) is not None:
+                try:
+                    self.productivity.shutdown()
+                except Exception:
+                    pass
             if hasattr(self, "watchdog") and self.watchdog:
                 self.watchdog.stop()
             if hasattr(self, "shortcut_manager") and self.shortcut_manager:

@@ -52,17 +52,27 @@ class TrayManager(QObject):
     emergency_stop_requested = Signal()
     settings_requested = Signal()
     exit_requested = Signal()
+    command_requested = Signal(str)  # Spotlight command ids: "page:tasks", "region", "meeting"...
+
+    PRODUCTIVITY_ITEMS = (
+        ("page:tasks", "Tasks && reminders"),
+        ("page:notes", "Notes && meetings"),
+        ("region", "Explain an area of the screen (Ctrl+Alt+E)"),
+        ("meeting", "Start or stop meeting notes"),
+        ("digest", "Daily digest"),
+        ("page:workspace", "Clipboard, layouts && file search"),
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.tray_icon = QSystemTrayIcon(parent)
         self._icons = {
-            "IDLE": create_color_icon("#B87CF8"),        # Luminous Lavender
-            "LISTENING": create_color_icon("#FF9575"),   # Sunset Peach/Coral
-            "PROCESSING": create_color_icon("#E860AC"),  # Radiant Magenta
-            "SPEAKING": create_color_icon("#6C38F7"),    # Royal Violet
-            "RECONNECTING": create_color_icon("#FFAA8A"),# Warm Peach Amber
-            "ERROR": create_color_icon("#FF5252"),       # Vivid Red
+            "IDLE": create_color_icon("#5EEAD4"),        # teal
+            "LISTENING": create_color_icon("#99F6E4"),   # light teal
+            "PROCESSING": create_color_icon("#A78BFA"),  # violet: thinking
+            "SPEAKING": create_color_icon("#2DD4BF"),    # deep teal
+            "RECONNECTING": create_color_icon("#FBBF77"),# amber
+            "ERROR": create_color_icon("#F87171"),       # red
         }
         self._init_menu()
         self.tray_icon.setIcon(self._icons["IDLE"])
@@ -73,12 +83,12 @@ class TrayManager(QObject):
         menu = QMenu()
         menu.setStyleSheet("""
             QMenu {
-                background-color: #110D1A;
-                color: #F5F3FA;
-                border: 1px solid rgba(184, 124, 248, 0.22);
+                background-color: #0E1016;
+                color: #ECEEF2;
+                border: 1px solid rgba(94, 234, 212, 0.22);
                 border-radius: 12px;
                 padding: 6px;
-                font-family: -apple-system, 'SF Pro Text', system-ui, sans-serif;
+                font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
                 font-size: 12px;
             }
             QMenu::item {
@@ -86,12 +96,12 @@ class TrayManager(QObject):
                 border-radius: 6px;
             }
             QMenu::item:selected {
-                background-color: #241C38;
-                color: #B87CF8;
+                background-color: #1C1F2B;
+                color: #5EEAD4;
             }
             QMenu::separator {
                 height: 1px;
-                background-color: rgba(184, 124, 248, 0.15);
+                background-color: rgba(94, 234, 212, 0.15);
                 margin: 4px 6px;
             }
         """)
@@ -103,6 +113,14 @@ class TrayManager(QObject):
         action_spot = QAction("⚡ Spotlight Bar (Ctrl+Shift+Space)", menu)
         action_spot.triggered.connect(self.open_spotlight_requested.emit)
         menu.addAction(action_spot)
+
+        work_menu = menu.addMenu("Productivity")
+        work_menu.setStyleSheet(menu.styleSheet())
+        for cmd_id, label in self.PRODUCTIVITY_ITEMS:
+            act = QAction(label, work_menu)  # "&&" shows one "&" in a menu
+            act.triggered.connect(lambda _checked=False, c=cmd_id: self.command_requested.emit(c))
+            work_menu.addAction(act)
+        self.productivity_menu = work_menu
 
         action_stop = QAction("Emergency Stop", menu)
         action_stop.triggered.connect(self.emergency_stop_requested.emit)
@@ -139,15 +157,22 @@ class TrayManager(QObject):
         self.tray_icon.setIcon(icon)
         from settings.settings_manager import settings_manager
         engine_mode = settings_manager.get("ai.engine_mode", "cloud")
-        mode_tag = " [Offline]" if engine_mode == "local" else ""
+        mode_tag = {"local": " [Offline]", "hybrid": " [Hybrid]"}.get(engine_mode, "")
         tooltip = f"AURA: {state_name}{mode_tag}"
         if message:
             tooltip += f" ({message})"
         self.tray_icon.setToolTip(tooltip)
 
-    def show_message(self, title: str, message: str, icon=QSystemTrayIcon.Information, timeout_ms=3000):
-        """Show native Windows balloon notification."""
+    def show_message(self, title: str, message: str, icon=QSystemTrayIcon.Information, timeout_ms=3000,
+                     essential: bool = False) -> bool:
+        """Show a native Windows balloon. Non-essential balloons (tips, errors) follow
+        Settings > System > desktop notifications; essential ones (a reminder the user set) always show."""
+        if not essential:
+            from settings.settings_manager import settings_manager
+            if not settings_manager.get("system.notifications_enabled", True):
+                return False
         self.tray_icon.showMessage(title, message, icon, timeout_ms)
+        return True
 
     def get_geometry(self):
         """Return QRect of the tray icon if exposed by Windows."""

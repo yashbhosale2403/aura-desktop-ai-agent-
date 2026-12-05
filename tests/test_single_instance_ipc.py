@@ -71,6 +71,42 @@ def test_guard_mutex_lifecycle():
     assert guard.mutex_handle is None
 
 
-def test_ghost_instance_cleanup_does_not_raise():
-    SingleInstanceGuard.cleanup_ghost_instances()
+class _FakeProc:
+    def __init__(self, pid, name, cmdline, age, ppid=1):
+        import time
+        self.info = {"pid": pid, "ppid": ppid, "name": name, "exe": "", "cmdline": cmdline,
+                     "create_time": time.time() - age}
+        self.killed = False
+
+    def kill(self):
+        self.killed = True
+
+
+def test_ghost_instance_cleanup_only_kills_old_aura_processes(monkeypatch):
+    import os
+    import psutil
+    main_py = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
+    procs = {
+        "hung_exe": _FakeProc(101, "AURA.exe", ["AURA.exe"], age=600),
+        "hung_script": _FakeProc(102, "python.exe", ["python.exe", main_py], age=600),
+        "starting_exe": _FakeProc(103, "AURA.exe", ["AURA.exe"], age=3),
+        "other_main_py": _FakeProc(104, "python.exe", ["python.exe", r"C:\other\main.py"], age=600),
+        "mentions_aura": _FakeProc(105, "python.exe", ["python.exe", r"C:\AURA_tools\x.py"], age=600),
+        "asus_aura": _FakeProc(106, "asus_aura.exe", ["asus_aura.exe"], age=600),
+    }
+    monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: list(procs.values()))
+    monkeypatch.setattr(SingleInstanceGuard, "wait_for_existing_instance", staticmethod(lambda *a, **k: False))
+    monkeypatch.setattr("time.sleep", lambda *_a: None)
+
+    assert SingleInstanceGuard.cleanup_ghost_instances() is False
+    assert {k for k, p in procs.items() if p.killed} == {"hung_exe", "hung_script"}
+
+
+def test_ghost_cleanup_skips_when_instance_answers(monkeypatch):
+    import psutil
+    proc = _FakeProc(101, "AURA.exe", ["AURA.exe"], age=600)
+    monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: [proc])
+    monkeypatch.setattr(SingleInstanceGuard, "wait_for_existing_instance", staticmethod(lambda *a, **k: True))
+    assert SingleInstanceGuard.cleanup_ghost_instances() is True
+    assert proc.killed is False
 

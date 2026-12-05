@@ -24,6 +24,7 @@ from audio.microphone import MicrophoneManager, list_audio_input_devices, list_a
 from audio.audio_player import AudioPlayer
 from audio.chime_player import ChimePlayer, get_chime_player, CHIME_SOUND_OPTIONS, CHIME_SOUND_OPTIONS
 from settings.settings_manager import settings_manager
+from ui.theme import primary_button_qss, ghost_button_qss, danger_button_qss
 from ui.theme import (
     COLOR_AURA_VIOLET, COLOR_AURA_INDIGO, COLOR_AURA_LAVENDER, COLOR_AURA_MAGENTA,
     COLOR_AURA_PEACH, COLOR_AURA_CORAL, COLOR_BG_INPUT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY
@@ -43,7 +44,7 @@ class SegmentedLEDMeter(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(34)
+        self.setFixedHeight(42)  # room for a 12 px target label above the bar
         self.setMinimumWidth(260)
         self._current_dbfs: float = -60.0
         self._is_clipping: bool = False
@@ -63,7 +64,7 @@ class SegmentedLEDMeter(QWidget):
         total_spacing = spacing * (num_segments - 1)
         seg_w = max(4.0, (w - total_spacing) / num_segments)
         seg_h = 16.0
-        y = 12.0
+        y = 22.0
 
         # Calculate number of illuminated segments based on -60..0 dBFS (3 dB per segment)
         # 0 segments at -60 dBFS, 20 segments at 0 dBFS
@@ -77,16 +78,16 @@ class SegmentedLEDMeter(QWidget):
             # Determine segment color tier
             if i < 13:
                 # Royal Violet tier (-60 to -24 dBFS)
-                lit_color = QColor(108, 56, 247)
-                dim_color = QColor(24, 16, 42)
+                lit_color = QColor(45, 212, 191)
+                dim_color = QColor(20, 26, 30)
             elif 13 <= i <= 16:
                 # Target Sweet Spot Tier (-21 to -12 dBFS) - Radiant Rose / Magenta
-                lit_color = QColor(232, 96, 172)
-                dim_color = QColor(48, 18, 38)
+                lit_color = QColor(251, 191, 119)
+                dim_color = QColor(40, 33, 24)
             else:
                 # Sunset Peach Clipping Tier (-9 to 0 dBFS)
-                lit_color = QColor(255, 149, 117)
-                dim_color = QColor(48, 22, 18)
+                lit_color = QColor(248, 113, 113)
+                dim_color = QColor(44, 22, 24)
 
             is_lit = (i < active_segments) or (self._is_clipping and i >= 17)
 
@@ -95,7 +96,7 @@ class SegmentedLEDMeter(QWidget):
                 painter.setPen(QPen(lit_color.lighter(130), 0.8))
             else:
                 painter.setBrush(QBrush(dim_color))
-                painter.setPen(QPen(QColor(36, 36, 38), 0.8))
+                painter.setPen(QPen(QColor(28, 31, 43), 0.8))
 
             painter.drawRoundedRect(seg_rect, 2.5, 2.5)
 
@@ -104,18 +105,22 @@ class SegmentedLEDMeter(QWidget):
         x_target_end = 16 * (seg_w + spacing) + seg_w
         target_center_x = (x_target_start + x_target_end) / 2.0
 
-        painter.setPen(QPen(QColor(232, 96, 172, 220), 1.0))
+        painter.setPen(QPen(QColor(251, 191, 119, 220), 1.0))
         # Top bracket tick
-        painter.drawLine(QPointF(x_target_start, 6.0), QPointF(x_target_start, 9.0))
-        painter.drawLine(QPointF(x_target_start, 6.0), QPointF(x_target_end, 6.0))
-        painter.drawLine(QPointF(x_target_end, 6.0), QPointF(x_target_end, 9.0))
+        painter.drawLine(QPointF(x_target_start, 17.0), QPointF(x_target_start, 20.0))
+        painter.drawLine(QPointF(x_target_start, 17.0), QPointF(x_target_end, 17.0))
+        painter.drawLine(QPointF(x_target_end, 17.0), QPointF(x_target_end, 20.0))
 
-        # Target label
-        font = QFont("-apple-system, 'SF Pro Text', sans-serif", 7, QFont.Bold)
+        # Target label (12 px, kept inside the widget)
+        font = QFont("Segoe UI Variable Text")
+        font.setPixelSize(12)
+        font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor(232, 96, 172))
-        label_rect = QRectF(target_center_x - 60.0, 0.0, 120.0, 8.0)
-        painter.drawText(label_rect, Qt.AlignCenter, "TARGET (-16 to -14 dBFS)")
+        painter.setPen(QColor(251, 191, 119))
+        label_w = 180.0
+        left = max(0.0, min(w - label_w, target_center_x - label_w / 2.0))
+        label_rect = QRectF(left, 0.0, label_w, 15.0)
+        painter.drawText(label_rect, Qt.AlignCenter, "Target: -16 to -14 dB")
 
         painter.end()
 
@@ -176,8 +181,8 @@ class AudioWaveformVisualizer(QWidget):
 
         # Background box
         bg_rect = QRectF(0, 0, w, h)
-        painter.setBrush(QBrush(QColor(16, 13, 26)))
-        painter.setPen(QPen(QColor(42, 32, 60), 1.0))
+        painter.setBrush(QBrush(QColor(14, 16, 22)))
+        painter.setPen(QPen(QColor(42, 47, 63), 1.0))
         painter.drawRoundedRect(bg_rect, 10.0, 10.0)
 
         num_bars = len(self._peaks)
@@ -187,7 +192,7 @@ class AudioWaveformVisualizer(QWidget):
         start_x = 12.0
 
         # Center line
-        painter.setPen(QPen(QColor(52, 42, 70), 1.0, Qt.DashLine))
+        painter.setPen(QPen(QColor(54, 60, 78), 1.0, Qt.DashLine))
         painter.drawLine(QPointF(start_x, cy), QPointF(w - 12.0, cy))
 
         for i, peak in enumerate(self._peaks):
@@ -197,13 +202,13 @@ class AudioWaveformVisualizer(QWidget):
             rect = QRectF(bx, by, bar_w, bar_h)
 
             if not self._has_data:
-                col = QColor(42, 32, 60)
+                col = QColor(42, 47, 63)
             elif peak > 0.35:
-                col = QColor(184, 124, 248)  # Speech peak (Luminous Lavender)
+                col = QColor(153, 246, 228)  # speech peak
             elif peak > 0.15:
-                col = QColor(108, 56, 247)   # Voice body (Royal Violet)
+                col = QColor(45, 212, 191)   # voice body
             else:
-                col = QColor(70, 58, 90)     # Noise floor (Deep Violet Muted)
+                col = QColor(70, 76, 92)     # noise floor
 
             painter.setBrush(QBrush(col))
             painter.setPen(Qt.NoPen)
@@ -268,8 +273,8 @@ class MicrophoneSettingsWidget(QWidget):
         dev_box = QGroupBox("AUDIO HARDWARE")
         dev_box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -277,8 +282,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -287,24 +292,24 @@ class MicrophoneSettingsWidget(QWidget):
 
         # Input device dropdown
         lbl_in = QLabel("Input Microphone:")
-        lbl_in.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_in.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         dev_layout.addWidget(lbl_in)
         self.combo_inputs = QComboBox()
         self.combo_inputs.setStyleSheet("""
             QComboBox {
-                background-color: #0A0A0C;
-                color: #F5F5F7;
-                border: 1px solid #242426;
+                background-color: #0A0B10;
+                color: #ECEEF2;
+                border: 1px solid #12141C;
                 border-radius: 10px;
                 padding: 8px 12px;
                 font-size: 12px;
             }
-            QComboBox:focus { border: 1px solid #2997FF; }
+            QComboBox:focus { border: 1px solid #5EEAD4; }
             QComboBox QAbstractItemView {
-                background-color: #141416;
-                color: #F5F5F7;
-                selection-background-color: #242426;
-                border: 1px solid #2C2C2E;
+                background-color: #0C0D13;
+                color: #ECEEF2;
+                selection-background-color: #12141C;
+                border: 1px solid #1C1F2B;
                 border-radius: 8px;
                 padding: 4px;
             }
@@ -314,24 +319,24 @@ class MicrophoneSettingsWidget(QWidget):
 
         # Output device dropdown
         lbl_out = QLabel("Output Speaker / Headset:")
-        lbl_out.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_out.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         dev_layout.addWidget(lbl_out)
         self.combo_outputs = QComboBox()
         self.combo_outputs.setStyleSheet("""
             QComboBox {
-                background-color: #0A0A0C;
-                color: #F5F5F7;
-                border: 1px solid #242426;
+                background-color: #0A0B10;
+                color: #ECEEF2;
+                border: 1px solid #12141C;
                 border-radius: 10px;
                 padding: 8px 12px;
                 font-size: 12px;
             }
-            QComboBox:focus { border: 1px solid #2997FF; }
+            QComboBox:focus { border: 1px solid #5EEAD4; }
             QComboBox QAbstractItemView {
-                background-color: #141416;
-                color: #F5F5F7;
-                selection-background-color: #242426;
-                border: 1px solid #2C2C2E;
+                background-color: #0C0D13;
+                color: #ECEEF2;
+                selection-background-color: #12141C;
+                border: 1px solid #1C1F2B;
                 border-radius: 8px;
                 padding: 4px;
             }
@@ -342,11 +347,11 @@ class MicrophoneSettingsWidget(QWidget):
         layout.addWidget(dev_box)
 
         # Live 20-Segment LED Meter Box
-        meter_box = QGroupBox("20-SEGMENT CALIBRATION LED VU METER")
+        meter_box = QGroupBox("MIC LEVEL")
         meter_box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -354,8 +359,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -364,12 +369,12 @@ class MicrophoneSettingsWidget(QWidget):
 
         meter_hdr = QHBoxLayout()
         lbl_cur = QLabel("Real-Time Input Level:")
-        lbl_cur.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_cur.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         meter_hdr.addWidget(lbl_cur)
         meter_hdr.addStretch()
 
         self.level_val_label = QLabel("-60.0 dBFS")
-        self.level_val_label.setStyleSheet("color: #86868B; font-size: 11px; font-family: 'SF Mono', Consolas, monospace;")
+        self.level_val_label.setStyleSheet("color: #8F96A3; font-size: 12px; font-family: 'Cascadia Mono', Consolas, monospace;")
         meter_hdr.addWidget(self.level_val_label)
         meter_layout.addLayout(meter_hdr)
 
@@ -386,24 +391,26 @@ class MicrophoneSettingsWidget(QWidget):
 
         # Status & Clipping Alert
         status_row = QHBoxLayout()
-        self.clipping_indicator = QLabel("● NORMAL")
-        self.clipping_indicator.setStyleSheet("color: #30D158; font-weight: 700; font-size: 11px;")
+        self.clipping_indicator = QLabel("● OK")
+        self.clipping_indicator.setStyleSheet("color: #4ADE80; font-weight: 700; font-size: 12px;")
         status_row.addWidget(self.clipping_indicator)
-        status_row.addStretch()
 
-        calibration_hint = QLabel("Speak normally: adjust gain so peaks land in the Yellow Target Zone.")
-        calibration_hint.setStyleSheet("color: #86868B; font-size: 10px;")
-        status_row.addWidget(calibration_hint)
+        # Wraps, so a long level warning next to it can't push the page wider
+        calibration_hint = QLabel("Speak normally: adjust the mic volume so the bars reach the yellow zone.")
+        calibration_hint.setStyleSheet("color: #8F96A3; font-size: 12px;")
+        calibration_hint.setWordWrap(True)
+        calibration_hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        status_row.addWidget(calibration_hint, 1)
         meter_layout.addLayout(status_row)
 
         layout.addWidget(meter_box)
 
         # Conditioning & Noise Gate Controls
-        adj_box = QGroupBox("AUDIO CONDITIONING & AGC")
+        adj_box = QGroupBox("MIC VOLUME && NOISE")
         adj_box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -411,8 +418,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -422,26 +429,26 @@ class MicrophoneSettingsWidget(QWidget):
         # Noise Gate
         self.chk_gate = QCheckBox("Background Noise Suppression (80 Hz Butterworth + AC Filter)")
         self.chk_gate.setChecked(True)
-        self.chk_gate.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        self.chk_gate.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         self.chk_gate.toggled.connect(self._on_gate_toggled)
         adj_layout.addWidget(self.chk_gate)
 
         # Gate threshold
         gate_slider_layout = QHBoxLayout()
         lbl_gt = QLabel("Gate Threshold:")
-        lbl_gt.setStyleSheet("color: #A1A1A6;")
+        lbl_gt.setStyleSheet("color: #A3A9B4;")
         gate_slider_layout.addWidget(lbl_gt)
         self.gate_slider = QSlider(Qt.Horizontal)
         self.gate_slider.setRange(-60, -25)
         self.gate_slider.setValue(-45)
         self.gate_slider.setStyleSheet("""
-            QSlider::groove:horizontal { height: 4px; background: #242426; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #0071E3; border-radius: 2px; }
-            QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid #D1D1D6; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }
+            QSlider::groove:horizontal { height: 4px; background: #12141C; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #5EEAD4; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid #C7CBDA; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }
         """)
         self.gate_slider.valueChanged.connect(self._on_gate_threshold_changed)
         self.gate_label = QLabel("-45 dB")
-        self.gate_label.setStyleSheet("color: #86868B; min-width: 45px; font-family: 'SF Mono', Consolas, monospace;")
+        self.gate_label.setStyleSheet("color: #8F96A3; min-width: 45px; font-family: 'Cascadia Mono', Consolas, monospace;")
         gate_slider_layout.addWidget(self.gate_slider)
         gate_slider_layout.addWidget(self.gate_label)
         adj_layout.addLayout(gate_slider_layout)
@@ -449,19 +456,19 @@ class MicrophoneSettingsWidget(QWidget):
         # Gain
         gain_layout = QHBoxLayout()
         lbl_mg = QLabel("Microphone Gain:")
-        lbl_mg.setStyleSheet("color: #A1A1A6;")
+        lbl_mg.setStyleSheet("color: #A3A9B4;")
         gain_layout.addWidget(lbl_mg)
         self.gain_slider = QSlider(Qt.Horizontal)
         self.gain_slider.setRange(5, 30)
         self.gain_slider.setValue(10)
         self.gain_slider.setStyleSheet("""
-            QSlider::groove:horizontal { height: 4px; background: #242426; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #0071E3; border-radius: 2px; }
-            QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid #D1D1D6; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }
+            QSlider::groove:horizontal { height: 4px; background: #12141C; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #5EEAD4; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid #C7CBDA; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }
         """)
         self.gain_slider.valueChanged.connect(self._on_gain_changed)
         self.gain_label = QLabel("1.0x")
-        self.gain_label.setStyleSheet("color: #86868B; min-width: 45px; font-family: 'SF Mono', Consolas, monospace;")
+        self.gain_label.setStyleSheet("color: #8F96A3; min-width: 45px; font-family: 'Cascadia Mono', Consolas, monospace;")
         gain_layout.addWidget(self.gain_slider)
         gain_layout.addWidget(self.gain_label)
         adj_layout.addLayout(gain_layout)
@@ -469,11 +476,11 @@ class MicrophoneSettingsWidget(QWidget):
         layout.addWidget(adj_box)
 
         # 3-Second Audio Test & Waveform Visualizer
-        test_box = QGroupBox("3-SECOND AUDIO TEST & NOISE VS VOICE CLARITY")
+        test_box = QGroupBox("MIC TEST")
         test_box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -481,8 +488,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -495,49 +502,26 @@ class MicrophoneSettingsWidget(QWidget):
 
         # Telemetry Summary Pill
         self.waveform_telemetry_pill = QLabel("Noise Floor: -- dBFS  •  Voice Peak: -- dBFS")
-        self.waveform_telemetry_pill.setStyleSheet("color: #86868B; font-size: 11px; font-family: 'SF Mono', Consolas, monospace;")
+        self.waveform_telemetry_pill.setStyleSheet("color: #8F96A3; font-size: 12px; font-family: 'Cascadia Mono', Consolas, monospace;")
         test_layout.addWidget(self.waveform_telemetry_pill)
 
         # Action Buttons
         test_btn_row = QHBoxLayout()
-        self.btn_record_test = QPushButton("🎙️ Record & Listen Back (3s)")
+        self.btn_record_test = QPushButton("🎙️ Record && Listen Back (3s)")
         self.btn_record_test.setCursor(Qt.PointingHandCursor)
-        self.btn_record_test.setStyleSheet("""
-            QPushButton {
-                background-color: #FF453A;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 20px;
-                border-radius: 9999px;
-                border: none;
-            }
-            QPushButton:hover { background-color: #FF3B30; }
-        """)
+        self.btn_record_test.setStyleSheet(primary_button_qss(font_px=12, pad="8px 20px", radius=15))
         self.btn_record_test.clicked.connect(self._start_test_record)
         test_btn_row.addWidget(self.btn_record_test)
 
         self.btn_play_test = QPushButton("Play Back Test")
         self.btn_play_test.setEnabled(False)
         self.btn_play_test.setCursor(Qt.PointingHandCursor)
-        self.btn_play_test.setStyleSheet("""
-            QPushButton {
-                background-color: #0071E3;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 8px 18px;
-                border-radius: 9999px;
-                border: none;
-            }
-            QPushButton:hover { background-color: #0077ED; }
-            QPushButton:disabled { background-color: #1C1C1E; color: #636366; border: 1px solid #242426; }
-        """)
+        self.btn_play_test.setStyleSheet(ghost_button_qss(font_px=12, pad="8px 18px", radius=15))
         self.btn_play_test.clicked.connect(self._play_test_record)
         test_btn_row.addWidget(self.btn_play_test)
 
         self.test_status_lbl = QLabel("Ready to test")
-        self.test_status_lbl.setStyleSheet("color: #86868B; font-size: 11px;")
+        self.test_status_lbl.setStyleSheet("color: #8F96A3; font-size: 12px;")
         test_btn_row.addWidget(self.test_status_lbl)
         test_btn_row.addStretch()
 
@@ -547,11 +531,11 @@ class MicrophoneSettingsWidget(QWidget):
         # -------------------------------------------------------------
         # Feedback Sounds & Beeps Card (Multiple Sound Options & Preview)
         # -------------------------------------------------------------
-        sound_box = QGroupBox("FEEDBACK SOUNDS & BEEPS")
+        sound_box = QGroupBox("SOUND EFFECTS")
         sound_box.setStyleSheet("""
             QGroupBox {
-                background-color: #141416;
-                border: 1px solid #242426;
+                background-color: #0C0D13;
+                border: 1px solid #12141C;
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -559,8 +543,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }
         """)
@@ -569,13 +553,13 @@ class MicrophoneSettingsWidget(QWidget):
 
         # Checkbox 1: Enable Activation Feedback Chime
         self.chk_chimes_enabled = QCheckBox("Play sound feedback when agent activates / starts listening")
-        self.chk_chimes_enabled.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        self.chk_chimes_enabled.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         self.chk_chimes_enabled.toggled.connect(self._on_chimes_enabled_toggled)
         sound_layout.addWidget(self.chk_chimes_enabled)
 
         # Checkbox 2: Play sound on App Startup
         self.chk_startup_sound = QCheckBox("Play gentle chime when AURA launches on PC startup")
-        self.chk_startup_sound.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        self.chk_startup_sound.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         self.chk_startup_sound.toggled.connect(self._on_startup_sound_toggled)
         sound_layout.addWidget(self.chk_startup_sound)
 
@@ -584,25 +568,25 @@ class MicrophoneSettingsWidget(QWidget):
         sound_select_row.setSpacing(10)
 
         lbl_sound_style = QLabel("Feedback Sound:")
-        lbl_sound_style.setStyleSheet("color: #A1A1A6; font-weight: 600; min-width: 105px;")
+        lbl_sound_style.setStyleSheet("color: #A3A9B4; font-weight: 600; min-width: 105px;")
         sound_select_row.addWidget(lbl_sound_style)
 
         self.combo_chime_style = QComboBox()
         self.combo_chime_style.setStyleSheet(f"""
             QComboBox {{
-                background-color: #0A0A0C;
-                color: #F5F5F7;
-                border: 1px solid #242426;
+                background-color: #0A0B10;
+                color: #ECEEF2;
+                border: 1px solid #12141C;
                 border-radius: 10px;
                 padding: 7px 12px;
                 font-size: 12px;
             }}
             QComboBox:focus {{ border: 1px solid {COLOR_AURA_VIOLET}; }}
             QComboBox QAbstractItemView {{
-                background-color: #141416;
-                color: #F5F5F7;
+                background-color: #0C0D13;
+                color: #ECEEF2;
                 selection-background-color: {COLOR_AURA_INDIGO};
-                border: 1px solid #2C2C2E;
+                border: 1px solid #1C1F2B;
                 border-radius: 8px;
                 padding: 4px;
             }}
@@ -613,22 +597,22 @@ class MicrophoneSettingsWidget(QWidget):
         sound_select_row.addWidget(self.combo_chime_style, 1)
 
         # Preview Sound Button
-        self.btn_preview_sound = QPushButton("▶ Preview Sound")
+        self.btn_preview_sound = QPushButton("▶ Preview")
         self.btn_preview_sound.setCursor(Qt.PointingHandCursor)
         self.btn_preview_sound.setToolTip("Play a sample of the selected sound style")
         self.btn_preview_sound.setStyleSheet(f"""
             QPushButton {{
-                background-color: rgba(108, 56, 247, 0.20);
+                background-color: rgba(94, 234, 212, 0.12);
                 color: {COLOR_AURA_LAVENDER};
-                border: 1px solid rgba(184, 124, 248, 0.40);
+                border: 1px solid rgba(94, 234, 212, 0.40);
                 border-radius: 10px;
                 font-weight: 600;
                 font-size: 12px;
                 padding: 7px 16px;
             }}
             QPushButton:hover {{
-                background-color: rgba(108, 56, 247, 0.35);
-                border-color: rgba(184, 124, 248, 0.70);
+                background-color: rgba(94, 234, 212, 0.21);
+                border-color: rgba(94, 234, 212, 0.70);
                 color: #FFFFFF;
             }}
             QPushButton:pressed {{
@@ -643,20 +627,20 @@ class MicrophoneSettingsWidget(QWidget):
         # Sound Volume Slider
         vol_layout = QHBoxLayout()
         lbl_vol = QLabel("Sound Volume:")
-        lbl_vol.setStyleSheet("color: #A1A1A6; min-width: 105px;")
+        lbl_vol.setStyleSheet("color: #A3A9B4; min-width: 105px;")
         vol_layout.addWidget(lbl_vol)
 
         self.chime_vol_slider = QSlider(Qt.Horizontal)
         self.chime_vol_slider.setRange(0, 100)
         self.chime_vol_slider.setValue(60)
         self.chime_vol_slider.setStyleSheet(f"""
-            QSlider::groove:horizontal {{ height: 4px; background: #242426; border-radius: 2px; }}
+            QSlider::groove:horizontal {{ height: 4px; background: #12141C; border-radius: 2px; }}
             QSlider::sub-page:horizontal {{ background: {COLOR_AURA_VIOLET}; border-radius: 2px; }}
-            QSlider::handle:horizontal {{ background: #FFFFFF; border: 1px solid #D1D1D6; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }}
+            QSlider::handle:horizontal {{ background: #FFFFFF; border: 1px solid #C7CBDA; width: 14px; margin-top: -5px; margin-bottom: -5px; border-radius: 7px; }}
         """)
         self.chime_vol_slider.valueChanged.connect(self._on_chime_volume_changed)
         self.chime_vol_label = QLabel("60%")
-        self.chime_vol_label.setStyleSheet("color: #86868B; min-width: 45px; font-family: 'SF Mono', Consolas, monospace;")
+        self.chime_vol_label.setStyleSheet("color: #8F96A3; min-width: 45px; font-family: 'Cascadia Mono', Consolas, monospace;")
         vol_layout.addWidget(self.chime_vol_slider)
         vol_layout.addWidget(self.chime_vol_label)
         sound_layout.addLayout(vol_layout)
@@ -664,11 +648,11 @@ class MicrophoneSettingsWidget(QWidget):
         layout.addWidget(sound_box)
 
         # 4. Audio Performance & Playback Speed Box
-        perf_box = QGroupBox("VOICE PLAYBACK SPEED & PRE-ROLL LATENCY")
+        perf_box = QGroupBox("SPEECH SPEED && START BUFFER")
         perf_box.setStyleSheet(f"""
             QGroupBox {{
-                background-color: #141416;
-                border: 1px solid rgba(184, 124, 248, 0.20);
+                background-color: #0C0D13;
+                border: 1px solid rgba(94, 234, 212, 0.20);
                 border-radius: 16px;
                 margin-top: 10px;
                 padding-top: 24px;
@@ -676,8 +660,8 @@ class MicrophoneSettingsWidget(QWidget):
                 padding-left: 16px;
                 padding-right: 16px;
                 font-weight: 700;
-                font-size: 11px;
-                color: #86868B;
+                font-size: 12px;
+                color: #8F96A3;
                 letter-spacing: 1px;
             }}
         """)
@@ -687,7 +671,7 @@ class MicrophoneSettingsWidget(QWidget):
         # Playback speed row
         speed_row = QHBoxLayout()
         lbl_speed = QLabel("Vocal Playback Speed:")
-        lbl_speed.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_speed.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         speed_row.addWidget(lbl_speed)
 
         self.combo_speed = QComboBox()
@@ -698,15 +682,15 @@ class MicrophoneSettingsWidget(QWidget):
         self.combo_speed.addItem("1.5x (Ultra-Fast)", 1.5)
         self.combo_speed.setStyleSheet(f"""
             QComboBox {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.25);
+                border: 1px solid rgba(94, 234, 212, 0.25);
                 border-radius: 8px;
                 padding: 6px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }}
             QComboBox QAbstractItemView {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
                 selection-background-color: {COLOR_AURA_VIOLET};
             }}
@@ -717,7 +701,7 @@ class MicrophoneSettingsWidget(QWidget):
         # Pre-roll buffer row
         preroll_row = QHBoxLayout()
         lbl_preroll = QLabel("Microphone Pre-Roll Buffer:")
-        lbl_preroll.setStyleSheet("color: #F5F5F7; font-weight: 600;")
+        lbl_preroll.setStyleSheet("color: #ECEEF2; font-weight: 600;")
         preroll_row.addWidget(lbl_preroll)
 
         self.combo_preroll = QComboBox()
@@ -727,15 +711,15 @@ class MicrophoneSettingsWidget(QWidget):
         self.combo_preroll.addItem("350 ms (Extended Pre-Speech Capture)", 350)
         self.combo_preroll.setStyleSheet(f"""
             QComboBox {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
-                border: 1px solid rgba(184, 124, 248, 0.25);
+                border: 1px solid rgba(94, 234, 212, 0.25);
                 border-radius: 8px;
                 padding: 6px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }}
             QComboBox QAbstractItemView {{
-                background-color: #1A1429;
+                background-color: #161922;
                 color: #FFFFFF;
                 selection-background-color: {COLOR_AURA_VIOLET};
             }}
@@ -889,14 +873,14 @@ class MicrophoneSettingsWidget(QWidget):
         self.level_val_label.setText(f"{dbfs:.1f} dBFS")
 
         if is_clipping:
-            self.clipping_indicator.setText("⚠️ CLIPPING DETECTED (Lower Gain)")
-            self.clipping_indicator.setStyleSheet("color: #FF453A; font-weight: bold; font-size: 11px;")
+            self.clipping_indicator.setText("⚠️ Too loud: lower the mic volume")
+            self.clipping_indicator.setStyleSheet("color: #F87171; font-weight: bold; font-size: 12px;")
         elif -17.0 <= dbfs <= -13.0:
-            self.clipping_indicator.setText("★ OPTIMAL VOICE SWEET SPOT")
-            self.clipping_indicator.setStyleSheet("color: #FFD60A; font-weight: bold; font-size: 11px;")
+            self.clipping_indicator.setText("★ Just right")
+            self.clipping_indicator.setStyleSheet("color: #FBBF77; font-weight: bold; font-size: 12px;")
         else:
-            self.clipping_indicator.setText("● NORMAL")
-            self.clipping_indicator.setStyleSheet("color: #30D158; font-weight: bold; font-size: 11px;")
+            self.clipping_indicator.setText("● OK")
+            self.clipping_indicator.setStyleSheet("color: #4ADE80; font-weight: bold; font-size: 12px;")
 
         # Capture frames during 3-second test recording
         if self._is_test_recording:
@@ -913,7 +897,7 @@ class MicrophoneSettingsWidget(QWidget):
         self.btn_play_test.setEnabled(False)
         self.btn_record_test.setText("🔴 Recording (3s)...")
         self.test_status_lbl.setText("Recording... speak at your natural volume!")
-        self.test_status_lbl.setStyleSheet("color: #FF453A; font-weight: bold;")
+        self.test_status_lbl.setStyleSheet("color: #F87171; font-weight: bold;")
         self.microphone.start_recording_turn()
 
         self._countdown_timer.start()
@@ -931,12 +915,12 @@ class MicrophoneSettingsWidget(QWidget):
         self.microphone.end_recording_turn()
         self._is_test_recording = False
         self.btn_record_test.setEnabled(True)
-        self.btn_record_test.setText("🎙️ Record & Listen Back (3s)")
+        self.btn_record_test.setText("🎙️ Record && Listen Back (3s)")
 
         if len(self._test_recording_bytes) > 0:
             self.btn_play_test.setEnabled(True)
             self.test_status_lbl.setText("Recording complete! Playing back...")
-            self.test_status_lbl.setStyleSheet("color: #30D158; font-weight: bold;")
+            self.test_status_lbl.setStyleSheet("color: #4ADE80; font-weight: bold;")
 
             # Update waveform visualizer and telemetry pill
             self.waveform_visualizer.set_waveform_data(bytes(self._test_recording_bytes))
@@ -950,14 +934,14 @@ class MicrophoneSettingsWidget(QWidget):
             self._play_test_record()
         else:
             self.test_status_lbl.setText("No audio recorded.")
-            self.test_status_lbl.setStyleSheet("color: #86868B;")
+            self.test_status_lbl.setStyleSheet("color: #8F96A3;")
 
     def _play_test_record(self):
         """Play back recorded test audio."""
         if not self._test_recording_bytes:
             return
         self.test_status_lbl.setText("🔊 Playing back through speakers...")
-        self.test_status_lbl.setStyleSheet("color: #2997FF; font-weight: bold;")
+        self.test_status_lbl.setStyleSheet("color: #5EEAD4; font-weight: bold;")
 
         from scipy import signal
         arr16 = np.frombuffer(self._test_recording_bytes, dtype=np.int16)
@@ -968,7 +952,7 @@ class MicrophoneSettingsWidget(QWidget):
         self.audio_player.mark_stream_complete()
         QTimer.singleShot(3200, lambda: (
             self.test_status_lbl.setText("Test complete. Audio verified."),
-            self.test_status_lbl.setStyleSheet("color: #30D158; font-weight: 600;")
+            self.test_status_lbl.setStyleSheet("color: #4ADE80; font-weight: 600;")
         ))
 
     def save(self):

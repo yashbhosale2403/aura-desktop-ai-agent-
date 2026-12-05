@@ -136,20 +136,21 @@ def test_settings_dialog_popup_sizing_and_scroll():
     assert dlg.windowTitle() == "AURA - Settings"
 
     # 2. Verify all tabs are wrapped in QScrollArea
-    assert dlg.tabs.count() == 5
+    assert dlg.tabs.count() == 6  # Shortcut, Audio, Intelligence, System, Privacy, Productivity
     for i in range(dlg.tabs.count()):
         tab_widget = dlg.tabs.widget(i)
         assert isinstance(tab_widget, QScrollArea), f"Tab {i} must be wrapped in QScrollArea to prevent stretching"
 
     # 3. Verify centering logic
+    # Opens wide enough for every page, but never bigger than 860x640 or the screen
     dlg.center_on_screen()
     geom = dlg.geometry()
-    assert geom.width() <= 680
-    assert geom.height() <= 580
+    assert dlg.minimumWidth() <= geom.width() <= 860
+    assert geom.height() <= 640
 
     # 4. Verify sidebar elements and search
     assert hasattr(dlg, "txt_search")
-    assert len(dlg._sidebar_buttons) == 5
+    assert len(dlg._sidebar_buttons) == 6
     assert hasattr(dlg, "btn_preview_voice")
 
     # Test live search switching to Audio category
@@ -212,7 +213,7 @@ def test_microphone_settings_20_segment_led_and_waveform():
 
     # Test LED meter sweet spot update (-15 dBFS is inside -16 to -14 dBFS target)
     widget._on_mic_level_update(-15.0, False)
-    assert "OPTIMAL" in widget.clipping_indicator.text()
+    assert "Just right" in widget.clipping_indicator.text()
     assert widget.led_meter._current_dbfs == -15.0
 
     # Test waveform visualizer with synthetic PCM
